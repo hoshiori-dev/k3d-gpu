@@ -11,6 +11,10 @@ HADOLINT_VERSION="2.17.0"
 BETTERLEAKS_VERSION="2.0.3"
 LEFTHOOK_VERSION="2.3.3"
 
+HARNESS_MD_PLUGIN_NAME="harness-md"
+HARNESS_MD_PLUGIN_URL="https://github.com/hoshiori-dev/harness.md"
+PLUGINS_DIR="${HOME}/.gemini/config/plugins"
+
 tmp_dir=""
 cleanup() {
   if [[ -n "${tmp_dir}" && -d "${tmp_dir}" ]]; then
@@ -200,6 +204,31 @@ install_git_hooks() {
   fi
 }
 
+install_antigravity_plugins() {
+  if [[ "${CI:-}" == "true" || "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    return 0
+  fi
+
+  local plugin_dest="${PLUGINS_DIR}/${HARNESS_MD_PLUGIN_NAME}"
+  if [[ -f "${plugin_dest}/plugin.json" ]]; then
+    return 0
+  fi
+
+  if command -v agy >/dev/null 2>&1; then
+    agy plugin install "${HARNESS_MD_PLUGIN_URL}"
+    return 0
+  fi
+
+  command -v git >/dev/null 2>&1 || fail "git is required to install ${HARNESS_MD_PLUGIN_NAME} plugin"
+  local clone_dir="${tmp_dir}/${HARNESS_MD_PLUGIN_NAME}"
+  git clone --depth 1 "${HARNESS_MD_PLUGIN_URL}" "${clone_dir}"
+  [[ -f "${clone_dir}/plugin.json" ]] || fail "${HARNESS_MD_PLUGIN_URL} does not contain plugin.json"
+  rm -rf "${clone_dir}/.git"
+  mkdir -p "${PLUGINS_DIR}"
+  rm -rf "${plugin_dest}"
+  mv "${clone_dir}" "${plugin_dest}"
+}
+
 main() {
   tmp_dir="$(mktemp -d)"
   trap cleanup EXIT
@@ -216,6 +245,7 @@ main() {
   install_betterleaks "${arch}"
   install_lefthook "${arch}"
   install_git_hooks
+  install_antigravity_plugins
 }
 
 main "$@"

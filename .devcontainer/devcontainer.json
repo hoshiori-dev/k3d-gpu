@@ -7,6 +7,7 @@
       "configureZshAsDefaultShell": true
     },
     "ghcr.io/devcontainers/features/docker-in-docker:4": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/antigravity:1": {},
     "ghcr.io/hoshiori-dev/devcontainer-features/apt-packages:1": {
       "packages": "shellcheck,jq"
     },
@@ -14,7 +15,8 @@
     "ghcr.io/hoshiori-dev/devcontainer-features/k3d:1": {
       "clusterMode": "off"
     },
-    "ghcr.io/hoshiori-dev/devcontainer-features/lefthook:1": {}
+    "ghcr.io/hoshiori-dev/devcontainer-features/lefthook:1": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/uv:1": {}
   },
   "postCreateCommand": "bash .agents/setup_environment.sh",
   "customizations": {

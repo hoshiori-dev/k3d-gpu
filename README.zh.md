@@ -163,10 +163,10 @@ gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori
 
 **Dev Container** 与 **Antigravity** 环境共用同一份幂等且经过校验和验证的初始化脚本 [`.agents/setup_environment.sh`](.agents/setup_environment.sh)：
 
-- **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/universal:2`，预装 `common-utils`、`docker-in-docker`、`apt-packages`（`shellcheck`、`jq`）、`betterleaks`、`k3d`（`clusterMode: "off"`）与 `lefthook`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
+- **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/universal:2`，预装 `common-utils`、`docker-in-docker`、`antigravity`（`agy` CLI）、`apt-packages`（`shellcheck`、`jq`）、`betterleaks`、`k3d`（`clusterMode: "off"`）、`lefthook` 与 `uv`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
 - **Antigravity**：[`.agents/environment.json`](.agents/environment.json) 会在启动时自动执行 `bash .agents/setup_environment.sh`。
 
-该脚本会在工具缺失时将锁定版本且通过 SHA-256 校验的 `actionlint`、`hadolint`、`betterleaks`、`lefthook` 安装至 `~/.local/bin`，确保 `shellcheck`/`jq`/`curl`/`python3` 可用，并通过 [`lefthook.yml`](lefthook.yml) 注册 Git pre-commit 钩子。
+该脚本会在工具缺失时将锁定版本且通过 SHA-256 校验的 `actionlint`、`hadolint`、`betterleaks`、`lefthook` 安装至 `~/.local/bin`，确保 `shellcheck`/`jq`/`curl`/`python3` 可用，通过 [`lefthook.yml`](lefthook.yml) 注册 Git pre-commit 钩子，并安装 [`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity 插件（通过 `agy plugin install https://github.com/hoshiori-dev/harness.md`，在没有 `agy` CLI 的云端 Antigravity 环境中则回退到 `~/.gemini/config/plugins/harness-md`；在 `CI=true` 或 `GITHUB_ACTIONS=true` 时跳过）。
 
 在本地运行与 CI 相同的检查：
 
