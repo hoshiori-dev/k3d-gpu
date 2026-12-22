@@ -179,32 +179,33 @@ gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori
 
 ## Development Environment
 
-Both **Dev Container** and **Antigravity** environments share the same idempotent, checksum-verified setup script
-[`.agents/setup_environment.sh`](.agents/setup_environment.sh):
+Development tools (`actionlint`, `betterleaks`, `hadolint`, `jq`, `k3d`, `lefthook`, `shellcheck`, and `uv`) are
+declared in [`mise.toml`](mise.toml) and [`flake.nix`](flake.nix):
 
+- **mise**: run `mise install` to install pinned tools, or `mise run check` / `test` / `lint` / `secret-scan` / `build`.
+- **Nix**: run `nix develop` for a declarative dev shell containing the same tools (plus `mise`, `git`, `curl`, and
+  `python3`).
 - **Dev Container**: [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) uses
-  `mcr.microsoft.com/devcontainers/universal:2` with `common-utils`, `docker-in-docker`, `antigravity` (`agy` CLI),
-  `apt-packages` (`shellcheck`, `jq`), `betterleaks`, `k3d` (`clusterMode: "off"`), `lefthook`, and `uv`, and runs
-  `.agents/setup_environment.sh` in `postCreateCommand`.
+  `mcr.microsoft.com/devcontainers/universal:2` with `common-utils`, `docker-in-docker`, `nix` (with flakes enabled),
+  `antigravity` (`agy` CLI), and `mise`, and runs `.agents/setup_environment.sh` in `postCreateCommand`.
 - **Antigravity**: [`.agents/environment.json`](.agents/environment.json) runs `bash .agents/setup_environment.sh`
   automatically on boot.
 
-The setup script installs pinned, SHA-256-verified tools into `~/.local/bin` (when not already present): `actionlint`,
-`hadolint`, `betterleaks`, and `lefthook`, ensures `shellcheck`/`jq`/`curl`/`python3` are installed, registers
-pre-commit hooks via [`lefthook.yml`](lefthook.yml), and installs the
-[`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity plugin (using
-`agy plugin install https://github.com/hoshiori-dev/harness.md`, or staging it into
+[`.agents/setup_environment.sh`](.agents/setup_environment.sh) stays minimal and idempotent: it bootstraps a
+SHA-256-verified `mise` binary only if missing, runs `mise install`, registers pre-commit hooks via
+[`lefthook.yml`](lefthook.yml), and installs the [`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity
+plugin (via `agy plugin install https://github.com/hoshiori-dev/harness.md`, or by staging it into
 `~/.gemini/config/plugins/harness-md` in cloud Antigravity environments without the `agy` CLI; skipped when
 `CI=true` or `GITHUB_ACTIONS=true`).
 
 Run the same checks CI runs locally:
 
 ```bash
-python3 -m unittest discover -s tests -v
-shellcheck scripts/*.sh .agents/setup_environment.sh
-hadolint Dockerfile
-actionlint
-betterleaks fs --redact .
+mise run check
+# or individually:
+mise run test
+mise run lint
+mise run secret-scan
 ```
 
 ## References

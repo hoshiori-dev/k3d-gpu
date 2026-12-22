@@ -22,25 +22,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install pinned dev tools
-        run: bash .agents/setup_environment.sh
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.15"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Python unit tests
-        run: python3 -m unittest discover -s tests -v
+        run: mise run test
 
-      - name: Lint shell scripts
-        run: shellcheck scripts/*.sh .agents/setup_environment.sh
+      - name: Run linters
+        run: mise run lint
 
-      - name: Lint Dockerfile
-        run: hadolint Dockerfile
-
-      - name: Lint GitHub Actions workflows
-        run: actionlint
-
-      - name: Validate JSON and YAML files
+      - name: Validate YAML files
         run: |
           set -euo pipefail
-          jq empty .devcontainer/devcontainer.json .agents/environment.json
           python3 - <<'PY'
           import pathlib
           try:

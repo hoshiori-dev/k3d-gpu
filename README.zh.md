@@ -161,21 +161,23 @@ gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori
 
 ## 开发环境
 
-**Dev Container** 与 **Antigravity** 环境共用同一份幂等且经过校验和验证的初始化脚本 [`.agents/setup_environment.sh`](.agents/setup_environment.sh)：
+开发工具（`actionlint`、`betterleaks`、`hadolint`、`jq`、`k3d`、`lefthook`、`shellcheck` 与 `uv`）统一声明在 [`mise.toml`](mise.toml) 与 [`flake.nix`](flake.nix) 中：
 
-- **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/universal:2`，预装 `common-utils`、`docker-in-docker`、`antigravity`（`agy` CLI）、`apt-packages`（`shellcheck`、`jq`）、`betterleaks`、`k3d`（`clusterMode: "off"`）、`lefthook` 与 `uv`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
+- **mise**：运行 `mise install` 安装锁定版本的工具，或使用 `mise run check` / `test` / `lint` / `secret-scan` / `build`。
+- **Nix**：运行 `nix develop` 进入声明式开发环境（包含相同工具以及 `mise`、`git`、`curl` 与 `python3`）。
+- **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/universal:2`，预装 `common-utils`、`docker-in-docker`、`nix`（已启用 flakes）、`antigravity`（`agy` CLI）与 `mise`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
 - **Antigravity**：[`.agents/environment.json`](.agents/environment.json) 会在启动时自动执行 `bash .agents/setup_environment.sh`。
 
-该脚本会在工具缺失时将锁定版本且通过 SHA-256 校验的 `actionlint`、`hadolint`、`betterleaks`、`lefthook` 安装至 `~/.local/bin`，确保 `shellcheck`/`jq`/`curl`/`python3` 可用，通过 [`lefthook.yml`](lefthook.yml) 注册 Git pre-commit 钩子，并安装 [`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity 插件（通过 `agy plugin install https://github.com/hoshiori-dev/harness.md`，在没有 `agy` CLI 的云端 Antigravity 环境中则回退到 `~/.gemini/config/plugins/harness-md`；在 `CI=true` 或 `GITHUB_ACTIONS=true` 时跳过）。
+[`.agents/setup_environment.sh`](.agents/setup_environment.sh) 保持精简且幂等：仅在缺失时安装经过 SHA-256 校验的 `mise`，随后执行 `mise install`、通过 [`lefthook.yml`](lefthook.yml) 注册 Git pre-commit 钩子，并安装 [`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity 插件（通过 `agy plugin install https://github.com/hoshiori-dev/harness.md`，在没有 `agy` CLI 的云端 Antigravity 环境中则回退至 `~/.gemini/config/plugins/harness-md`；在 `CI=true` 或 `GITHUB_ACTIONS=true` 时跳过）。
 
 在本地运行与 CI 相同的检查：
 
 ```bash
-python3 -m unittest discover -s tests -v
-shellcheck scripts/*.sh .agents/setup_environment.sh
-hadolint Dockerfile
-actionlint
-betterleaks fs --redact .
+mise run check
+# 或分别运行：
+mise run test
+mise run lint
+mise run secret-scan
 ```
 
 ## 参考资料

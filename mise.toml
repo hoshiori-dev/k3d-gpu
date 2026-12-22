@@ -1,0 +1,34 @@
+[tools]
+actionlint = "1.7.12"
+betterleaks = "2.0.3"
+hadolint = "2.17.0"
+jq = "1.8.2"
+k3d = "5.9.0"
+lefthook = "2.3.3"
+shellcheck = "0.12.0"
+uv = "0.14.0"
+
+[tasks.test]
+description = "Run Python unit tests"
+run = "python3 -m unittest discover -s tests -v"
+
+[tasks.lint]
+description = "Lint shell scripts, Dockerfile, GitHub Actions workflows, and JSON configs"
+run = """
+shellcheck scripts/*.sh .agents/setup_environment.sh
+hadolint Dockerfile
+actionlint
+jq empty .devcontainer/devcontainer.json .agents/environment.json
+"""
+
+[tasks.secret-scan]
+description = "Scan workspace for leaked secrets"
+run = "betterleaks fs --redact ."
+
+[tasks.check]
+description = "Run all tests, linters, and secret scan"
+depends = ["test", "lint", "secret-scan"]
+
+[tasks.build]
+description = "Build a local GPU-enabled K3s image using the latest NGC CUDA base"
+run = "bash scripts/build.sh"
