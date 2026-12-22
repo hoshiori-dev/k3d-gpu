@@ -16,7 +16,9 @@
     },
     "ghcr.io/devcontainers/features/python:1": {},
     "ghcr.io/hoshiori-dev/devcontainer-features/antigravity:1": {},
-    "ghcr.io/hoshiori-dev/devcontainer-features/k3d:1": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/k3d:1": {
+      "clusterMode": "off"
+    },
     "ghcr.io/hoshiori-dev/devcontainer-features/mise:1": {}
   },
   "postCreateCommand": "bash .agents/setup_environment.sh",
