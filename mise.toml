@@ -1,0 +1,10 @@
+[tools]
+actionlint = "1.7.12"
+betterleaks = "2.0.3"
+hadolint = "2.17.0"
+jq = "1.8.2"
+just = "1.60.0"
+k3d = "5.9.0"
+lefthook = "2.3.3"
+shellcheck = "0.12.0"
+uv = "0.14.0"

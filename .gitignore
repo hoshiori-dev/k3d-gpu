@@ -1,0 +1,21 @@
+### Python ###
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+### Local build artifacts ###
+*.tar
+dist/
+build/
+metadata.json
+subjects.txt
+
+### Dev Container ###
+devcontainer-lock.json
+devcontainer.local.json
+
+### Environment / Secrets ###
+.env
+.env.*
+!.env.example

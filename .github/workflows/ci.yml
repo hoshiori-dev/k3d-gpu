@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.15"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Python unit tests
+        run: just test
+
+      - name: Run linters
+        run: just lint
+
+      - name: Run structure checks
+        run: just check-structure
+
+      - name: Validate YAML files
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          import yaml
+
+          for path in [
+              "manifests/nvidia-device-plugin-daemonset.yaml",
+              "examples/cuda-vector-add.yaml",
+              "lefthook.yml",
+          ]:
+              list(yaml.safe_load_all(pathlib.Path(path).read_text(encoding="utf-8")))
+              print(f"OK: {path}")
+          PY
+
+  build-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build latest stable image and run smoke test
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          plan_json="$(python3 scripts/resolve_versions.py --repo "${REPO}" --smoke)"
+          cuda_tag="$(jq -r '.cuda_tag' <<< "${plan_json}")"
+          cuda_digest="$(jq -r '.cuda_digest' <<< "${plan_json}")"
+          k3s_tag="$(jq -r '.builds[0].k3s_tag' <<< "${plan_json}")"
+          k3s_digest="$(jq -r '.builds[0].k3s_digest' <<< "${plan_json}")"
+          plugin_version="$(jq -r '.device_plugin_version' <<< "${plan_json}")"
+
+          local_image="k3d-gpu:ci-smoke"
+          K3S_TAG="${k3s_tag}" \
+          K3S_DIGEST="${k3s_digest}" \
+          CUDA_TAG="${cuda_tag}" \
+          CUDA_DIGEST="${cuda_digest}" \
+          DEVICE_PLUGIN_VERSION="${plugin_version}" \
+          IMAGE_REPO="${REPO}" \
+          IMAGE_TAG="${local_image}" \
+          PLATFORMS="linux/amd64" \
+          PUSH="false" \
+            bash scripts/build.sh
+
+          bash scripts/smoke-test.sh "${local_image}" "${k3s_tag}"
+
+  harness-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.15"
+          install_args: just
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run advisory harness self-check
+        run: just check-harness
+
+  ci-gate:
+    if: always()
+    needs: [lint-and-test, build-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every blocking CI job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${RESULTS}"
+          if jq -e 'any(.[]; .result != "success")' <<< "${RESULTS}" >/dev/null; then
+            echo "::error::One or more required CI jobs did not succeed."
+            exit 1
+          fi
