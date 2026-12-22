@@ -31,6 +31,7 @@
               git
               hadolint
               jq
+              just
               k3d
               lefthook
               mise
