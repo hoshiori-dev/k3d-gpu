@@ -120,5 +120,99 @@ class CheckStructureTest(unittest.TestCase):
             self.assertIn("k3d", res.stderr)
 
 
+def _write_valid_harness_fixture(root: Path) -> None:
+    for rel in [
+        ".agents/environment.json",
+        ".agents/setup_environment.sh",
+        "mise.toml",
+        "flake.nix",
+        "just/checks.just",
+        "just/harness.just",
+        "just/image.just",
+        "lefthook.yml",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/workflows/ci.yml",
+        ".github/workflows/build-and-push.yml",
+        ".github/workflows/secret-scan.yml",
+    ]:
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("# stub\n", encoding="utf-8")
+
+    (root / "justfile").write_text("check:\n    @true\n", encoding="utf-8")
+    knowledge = root / ".agents" / "knowledge"
+    knowledge.mkdir(parents=True, exist_ok=True)
+    for name in ["harness-decisions.md", "environment.md", "verification.md", "checks.md", "authority.md"]:
+        (knowledge / name).write_text(f"Read this when working on {name}.\n", encoding="utf-8")
+
+    (root / "AGENTS.md").write_text(
+        "\n".join(
+            [
+                "# fixture",
+                "Run `just check`.",
+                ".agents/knowledge/harness-decisions.md",
+                ".agents/knowledge/environment.md",
+                ".agents/knowledge/verification.md",
+                ".agents/knowledge/checks.md",
+                ".agents/knowledge/authority.md",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (root / "README.md").write_text("## Usage\n\n[ZH](README.zh.md)\n\n```sh\necho hi\n```\n", encoding="utf-8")
+    (root / "README.zh.md").write_text("## 用法\n\n[EN](README.md)\n\n```sh\necho hi\n```\n", encoding="utf-8")
+
+
+class CheckHarnessTest(unittest.TestCase):
+    def test_valid_fixture_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_valid_harness_fixture(root)
+            res = _run_just("check-harness", root)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(json.loads(res.stdout)["count"], 0)
+
+    def test_entrypoint_over_budget_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_valid_harness_fixture(root)
+            agents = root / "AGENTS.md"
+            agents.write_text(agents.read_text(encoding="utf-8") + ("line\n" * 120), encoding="utf-8")
+            res = _run_just("check-harness", root)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("entrypoint-budget", res.stderr)
+
+    def test_unrouted_knowledge_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_valid_harness_fixture(root)
+            (root / ".agents" / "knowledge" / "orphan.md").write_text(
+                "Read this when orphaned.\n", encoding="utf-8"
+            )
+            res = _run_just("check-harness", root)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("knowledge-unrouted", res.stderr)
+
+    def test_missing_just_recipe_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_valid_harness_fixture(root)
+            agents = root / "AGENTS.md"
+            agents.write_text(agents.read_text(encoding="utf-8") + "Run `just nope`.\n", encoding="utf-8")
+            res = _run_just("check-harness", root)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("missing-recipe", res.stderr)
+
+    def test_readme_mirror_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_valid_harness_fixture(root)
+            (root / "README.zh.md").write_text("## 用法\n\n[EN](README.md)\n", encoding="utf-8")
+            res = _run_just("check-harness", root)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("mirror-mismatch", res.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

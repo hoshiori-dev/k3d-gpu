@@ -26,7 +26,7 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | --- | --- |
 | A command hangs or prompts, before touching a credential, container configuration, hook, or check configuration, or when asked what this environment can reach | `.agents/knowledge/environment.md` |
 | Checking or changing the harness itself, or when a premise above no longer holds | `.agents/knowledge/harness-decisions.md` |
-| Before calling a task done, when a check fails, or when verifying container image changes | `.agents/knowledge/verification.md` |
+| Calling a task done, when a check fails, or when verifying container image changes | `.agents/knowledge/verification.md` |
 | Changing a check, a hook, or a CI workflow, or when a check fails | `.agents/knowledge/checks.md` |
 | About to push, open or edit a pull request, publish an image, change a remote setting, delete user-authored files, or when an action is refused | `.agents/knowledge/authority.md` |
 
@@ -37,8 +37,23 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | All fast checks | `just check` |
 | Single test module or case | `just test-one <target>` |
 | Workflow security and tool parity | `just check-structure` |
+| Harness integrity and README mirror (advisory) | `just check-harness` |
 | Local container smoke check (no GPU) | `just smoke` |
 
 ## Keep In Sync
 
-<!-- harness: keep-in-sync -->
+When harness docs here or under `.agents/knowledge/` contradict the code, handle it in the same task (a conversation-only note does not count):
+
+- **Fix it** inline when the drift is small and the true state is clear; note it in the commit message.
+- **Add it to pending decisions** when the intended state is unclear or outside the current task's authority.
+- **Open a GitHub issue** when the drift is large and deferred.
+
+When two places disagree, code, `justfile`/`just/*.just`, and `mise.toml` win over docs; `README.md` wins over `README.zh.md`. Before finishing an edit to any harness doc, run the "Check first" column of every row naming that doc.
+
+| When this changes | Update | Check first |
+| --- | --- | --- |
+| A recipe in `justfile` or `just/*.just` | `## Validation` here and `.agents/knowledge/verification.md` | `just --summary` |
+| A file under `.agents/knowledge/` | `## When To Read What` here | `just check-harness` |
+| A tool in `mise.toml` | `devShells.default.packages` in `flake.nix` | `just check-structure` |
+| A section, code block, table, or link in `README.md` | Matching section in `README.zh.md` | `just check-harness` |
+| A required harness file path | `REQUIRED_PATHS` in `just/harness.just` | `just check-harness` |

@@ -8,6 +8,7 @@ export GIT_PAGER := "cat"
 export GIT_TERMINAL_PROMPT := "0"
 
 import 'just/checks.just'
+import 'just/harness.just'
 import 'just/image.just'
 
 # List available recipes.

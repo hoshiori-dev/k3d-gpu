@@ -1,4 +1,4 @@
-Read this before calling a task done, when a check fails, or when verifying container image changes.
+Read this when calling a task done, when a check fails, or when verifying container image changes.
 
 # Verifying Work
 
