@@ -179,10 +179,13 @@ gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori
 
 ## Development Environment
 
-Development tools (`actionlint`, `betterleaks`, `hadolint`, `jq`, `k3d`, `lefthook`, `shellcheck`, and `uv`) are
+Development tools (`actionlint`, `betterleaks`, `hadolint`, `jq`, `just`, `k3d`, `lefthook`, `shellcheck`, and `uv`) are
 declared in [`mise.toml`](mise.toml) and [`flake.nix`](flake.nix):
 
-- **mise**: run `mise install` to install pinned tools, or `mise run check` / `test` / `lint` / `secret-scan` / `build`.
+- **mise**: `mise.toml` declares pinned tool versions only; run `mise install` to install them.
+- **just**: [`justfile`](justfile) (importing `just/checks.just`, `just/harness.just`, and `just/image.just`) owns all
+  task recipes (`just check`, `just test`, `just test-one <target>`, `just lint`, `just check-structure`,
+  `just check-harness`, `just secret-scan`, `just build`, `just smoke`).
 - **Nix**: run `nix develop` for a declarative dev shell containing the same tools (plus `mise`, `git`, `curl`, and
   `python3`).
 - **Dev Container**: [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) uses
@@ -201,11 +204,13 @@ plugin (via `agy plugin install https://github.com/hoshiori-dev/harness.md`, or 
 Run the same checks CI runs locally:
 
 ```bash
-mise run check
+just check
 # or individually:
-mise run test
-mise run lint
-mise run secret-scan
+just test
+just lint
+just check-structure
+just secret-scan
+just check-harness
 ```
 
 ## References

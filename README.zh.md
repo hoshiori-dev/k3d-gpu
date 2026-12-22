@@ -161,9 +161,10 @@ gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori
 
 ## 开发环境
 
-开发工具（`actionlint`、`betterleaks`、`hadolint`、`jq`、`k3d`、`lefthook`、`shellcheck` 与 `uv`）统一声明在 [`mise.toml`](mise.toml) 与 [`flake.nix`](flake.nix) 中：
+开发工具（`actionlint`、`betterleaks`、`hadolint`、`jq`、`just`、`k3d`、`lefthook`、`shellcheck` 与 `uv`）统一声明在 [`mise.toml`](mise.toml) 与 [`flake.nix`](flake.nix) 中：
 
-- **mise**：运行 `mise install` 安装锁定版本的工具，或使用 `mise run check` / `test` / `lint` / `secret-scan` / `build`。
+- **mise**：`mise.toml` 仅声明锁定版本的工具；运行 `mise install` 进行安装。
+- **just**：[`justfile`](justfile)（导入 `just/checks.just`、`just/harness.just` 与 `just/image.just`）统一管理所有任务配方（`just check`、`just test`、`just test-one <target>`、`just lint`、`just check-structure`、`just check-harness`、`just secret-scan`、`just build`、`just smoke`）。
 - **Nix**：运行 `nix develop` 进入声明式开发环境（包含相同工具以及 `mise`、`git`、`curl` 与 `python3`）。
 - **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/universal:2`，预装 `common-utils`、`docker-in-docker`、`nix`（已启用 flakes）、`antigravity`（`agy` CLI）与 `mise`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
 - **Antigravity**：[`.agents/environment.json`](.agents/environment.json) 会在启动时自动执行 `bash .agents/setup_environment.sh`。
@@ -173,11 +174,13 @@ gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori
 在本地运行与 CI 相同的检查：
 
 ```bash
-mise run check
+just check
 # 或分别运行：
-mise run test
-mise run lint
-mise run secret-scan
+just test
+just lint
+just check-structure
+just secret-scan
+just check-harness
 ```
 
 ## 参考资料
