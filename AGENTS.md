@@ -5,7 +5,7 @@ Automated multi-architecture GPU-enabled K3s node images built on the latest NVI
 ## Always
 
 - Never commit secrets, credentials, or personal data.
-- Run `just --list` to inspect available task recipes.
+- Run `just check` before reporting work done; work with a red check is not done.
 
 ## Premises
 
@@ -22,12 +22,15 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | --- | --- |
 | A command hangs or prompts, before touching a credential, container configuration, hook, or check configuration, or when asked what this environment can reach | `.agents/knowledge/environment.md` |
 | Checking or changing the harness itself, or when a premise above no longer holds | `.agents/knowledge/harness-decisions.md` |
+| Before calling a task done, when a check fails, or when verifying container image changes | `.agents/knowledge/verification.md` |
 
 ## Validation
 
 | Check | Recipe |
 | --- | --- |
-| List available recipes | `just --list` |
+| All fast checks | `just check` |
+| Single test module or case | `just test-one <target>` |
+| Local container smoke check (no GPU) | `just smoke` |
 
 ## Keep In Sync
 

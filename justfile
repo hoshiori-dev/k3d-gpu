@@ -7,6 +7,12 @@ export PAGER := "cat"
 export GIT_PAGER := "cat"
 export GIT_TERMINAL_PROMPT := "0"
 
+import 'just/checks.just'
+import 'just/image.just'
+
 # List available recipes.
 default:
     @just --list
+
+# Run all fast local checks (unit tests, linters, and secret scan).
+check: test lint secret-scan
