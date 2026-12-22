@@ -9,6 +9,7 @@ Automated multi-architecture GPU-enabled K3s node images built on the latest NVI
 - Never retry a refused policy or hook boundary by another route, and never weaken checks, hooks, or authority rules to pass a task.
 - Use Conventional Commits with no AI or tool attribution.
 - Run `just check` before reporting work done; work with a red check is not done.
+- Before a behavior-changing edit, align four answers with the user (what changes, what stays out of scope, how it will be verified, and whether GHCR images or GitHub Actions security are affected); finish with `just check` (plus `just smoke` when `Dockerfile`, `manifests/`, or `scripts/` change) and list unverified physical-GPU checks.
 
 ## Premises
 
