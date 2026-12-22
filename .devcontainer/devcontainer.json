@@ -1,0 +1,11 @@
+{
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "configureZshAsDefaultShell": true
+    },
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/betterleaks:1": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/lefthook:1": {}
+  }
+}
