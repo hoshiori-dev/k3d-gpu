@@ -176,7 +176,7 @@ cosign verify \
 - **mise**：`mise.toml` 仅声明锁定版本的工具；运行 `mise install` 进行安装。
 - **just**：[`justfile`](justfile)（导入 `just/checks.just`、`just/harness.just` 与 `just/image.just`）统一管理所有任务配方（`just check`、`just test`、`just test-one <target>`、`just lint`、`just check-structure`、`just check-harness`、`just secret-scan`、`just build`、`just smoke`）。
 - **Nix**：运行 `nix develop` 进入声明式开发环境（包含相同工具以及 `mise`、`git`、`curl` 与 `python3`）。
-- **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/universal:2`，预装 `common-utils`、`docker-in-docker`、`nix`（已启用 flakes）、`antigravity`（`agy` CLI）与 `mise`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
+- **Dev Container**：[`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) 基于 `mcr.microsoft.com/devcontainers/base:noble`，预装 `common-utils`、`docker-in-docker`、`git`、`git-lfs`、`github-cli`、`nix`（已启用 flakes）、`python`、`antigravity`（`agy` CLI）、`k3d` 与 `mise`，并在 `postCreateCommand` 中运行 `.agents/setup_environment.sh`。
 - **Antigravity**：[`.agents/environment.json`](.agents/environment.json) 会在启动时自动执行 `bash .agents/setup_environment.sh`。
 
 [`.agents/setup_environment.sh`](.agents/setup_environment.sh) 保持精简且幂等：仅在缺失时安装经过 SHA-256 校验的 `mise`，随后执行 `mise install`、通过 [`lefthook.yml`](lefthook.yml) 注册 Git pre-commit 钩子，并从已锁定且校验的 commit SHA 安装 [`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity 插件（传入 `agy plugin install`，在没有 `agy` CLI 的云端 Antigravity 环境中则暂存至 `~/.gemini/config/plugins/harness-md`；在 `CI=true` 或 `GITHUB_ACTIONS=true` 时跳过）。
