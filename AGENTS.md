@@ -29,6 +29,8 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | Calling a task done, when a check fails, or when verifying container image changes | `.agents/knowledge/verification.md` |
 | Changing a check, a hook, or a CI workflow, or when a check fails | `.agents/knowledge/checks.md` |
 | About to push, open or edit a pull request, publish an image, change a remote setting, delete user-authored files, or when an action is refused | `.agents/knowledge/authority.md` |
+| Assessing security impact, changing workflows, Dockerfile, manifests, or scripts, or evaluating supply-chain boundaries | `.agents/knowledge/threat-model.md` |
+| Reviewing a pull request, classifying review findings, or evaluating merge readiness | `.agents/knowledge/code-review.md` |
 
 ## Validation
 

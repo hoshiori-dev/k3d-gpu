@@ -142,7 +142,15 @@ def _write_valid_harness_fixture(root: Path) -> None:
     (root / "justfile").write_text("check:\n    @true\n", encoding="utf-8")
     knowledge = root / ".agents" / "knowledge"
     knowledge.mkdir(parents=True, exist_ok=True)
-    for name in ["harness-decisions.md", "environment.md", "verification.md", "checks.md", "authority.md"]:
+    for name in [
+        "harness-decisions.md",
+        "environment.md",
+        "verification.md",
+        "checks.md",
+        "authority.md",
+        "threat-model.md",
+        "code-review.md",
+    ]:
         (knowledge / name).write_text(f"Read this when working on {name}.\n", encoding="utf-8")
 
     (root / "AGENTS.md").write_text(
@@ -155,6 +163,8 @@ def _write_valid_harness_fixture(root: Path) -> None:
                 ".agents/knowledge/verification.md",
                 ".agents/knowledge/checks.md",
                 ".agents/knowledge/authority.md",
+                ".agents/knowledge/threat-model.md",
+                ".agents/knowledge/code-review.md",
             ]
         )
         + "\n",

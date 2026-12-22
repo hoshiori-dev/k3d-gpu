@@ -30,6 +30,8 @@ check-harness root=".":
         ".agents/knowledge/verification.md",
         ".agents/knowledge/checks.md",
         ".agents/knowledge/authority.md",
+        ".agents/knowledge/threat-model.md",
+        ".agents/knowledge/code-review.md",
         "mise.toml",
         "flake.nix",
         "justfile",
