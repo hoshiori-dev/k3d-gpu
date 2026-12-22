@@ -340,6 +340,12 @@ class ResolveVersionsTest(unittest.TestCase):
         self.assertFalse(plan["has_retags"])
         self.assertEqual(plan["retags"], [])
 
+    def test_read_device_plugin_version_handles_digest_pinned_image(self) -> None:
+        manifest_path = Path(__file__).resolve().parent.parent / "manifests" / "nvidia-device-plugin-daemonset.yaml"
+        content = manifest_path.read_text(encoding="utf-8")
+        self.assertIn("image: nvcr.io/nvidia/k8s-device-plugin:v0.20.2@sha256:", content)
+        self.assertEqual(rv.read_device_plugin_version(manifest_path), "v0.20.2")
+
 
 if __name__ == "__main__":
     unittest.main()

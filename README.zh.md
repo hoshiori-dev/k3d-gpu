@@ -150,7 +150,7 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
   - `sign` 仅拥有 `id-token: write` 与 `packages: write`，且**不检出仓库代码**，使用无密钥 Cosign v3（通过 OCI referrers 存储的新 Sigstore bundle 格式）对每个新发布的镜像摘要进行签名。
 - **SHA 锁定 Action**：所有第三方 GitHub Action 均锁定到不可变的 40 位 commit SHA。
 - **防命令注入**：绝不在 `run:` 块中直接插值 `${{ ... }}`，全部通过 `env:` 传递，并由 `scripts/resolve_versions.py` 校验输入格式。
-- **基础镜像摘要锁定**：`nvcr.io/nvidia/cuda` 与 `docker.io/rancher/k3s` 均通过 `sha256` 摘要传入构建。
+- **镜像摘要锁定与 APT 公钥校验**：`nvcr.io/nvidia/cuda`、`docker.io/rancher/k3s` 以及内置的 `nvcr.io/nvidia/k8s-device-plugin` DaemonSet 镜像均通过 `sha256` 摘要锁定，并在构建期校验 NVIDIA APT 仓库 GPG 主密钥指纹后再写入 keyring。
 - **不保留凭据与超时控制**：所有 `actions/checkout` 均设置 `persist-credentials: false`，每个作业均配置显式 `timeout-minutes`。
 - **密钥扫描**：[`.github/workflows/secret-scan.yml`](.github/workflows/secret-scan.yml) 使用 `betterleaks` 扫描完整 Git 历史。
 

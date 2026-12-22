@@ -15,13 +15,21 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # across Ubuntu releases.
 # hadolint ignore=DL3008
 RUN set -eux; \
+    nvidia_gpg_fpr="C95B321B61E88C1809C4F759DDCAE044F796ECB0"; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
       gnupg; \
-    curl --proto '=https' --tlsv1.2 -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
-      | gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg; \
+    tmp_gpg_key="$(mktemp)"; \
+    curl --proto '=https' --tlsv1.2 -fsSL https://nvidia.github.io/libnvidia-container/gpgkey -o "${tmp_gpg_key}"; \
+    actual_fpr="$(gpg --show-keys --with-colons --with-fingerprint "${tmp_gpg_key}" | awk -F: '$1 == "pub" { seen_pub = 1; next } $1 == "fpr" && seen_pub { print $10; seen_pub = 0 }')"; \
+    if [[ "${actual_fpr}" != "${nvidia_gpg_fpr}" ]]; then \
+      echo "error: unexpected NVIDIA GPG key fingerprint: ${actual_fpr}" >&2; \
+      exit 1; \
+    fi; \
+    gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg "${tmp_gpg_key}"; \
+    rm -f "${tmp_gpg_key}"; \
     curl --proto '=https' --tlsv1.2 -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
       | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
       > /etc/apt/sources.list.d/nvidia-container-toolkit.list; \

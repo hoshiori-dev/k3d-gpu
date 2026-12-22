@@ -168,7 +168,7 @@ The [`Build and Push`](.github/workflows/build-and-push.yml) workflow runs:
 - **SHA-pinned actions**: every third-party GitHub Action is pinned to an immutable 40-character commit SHA.
 - **No script injection**: workflow expressions (`${{ ... }}`) are never interpolated directly inside `run:` blocks;
   they are passed through `env:` variables and validated by `scripts/resolve_versions.py`.
-- **Digest-pinned base images**: both `nvcr.io/nvidia/cuda` and `docker.io/rancher/k3s` are passed by `sha256` digest.
+- **Digest-pinned images & verified APT key**: `nvcr.io/nvidia/cuda`, `docker.io/rancher/k3s`, and the bundled `nvcr.io/nvidia/k8s-device-plugin` DaemonSet image are pinned by `sha256` digest, and the NVIDIA APT repository GPG primary key fingerprint is verified before trusting the keyring.
 - **No persisted credentials & bounded runtime**: every `actions/checkout` sets `persist-credentials: false`, and every
   job sets an explicit `timeout-minutes`.
 - **Secret scanning**: [`.github/workflows/secret-scan.yml`](.github/workflows/secret-scan.yml) scans the full Git
