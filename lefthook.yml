@@ -1,0 +1,17 @@
+pre-commit:
+  parallel: true
+  commands:
+    betterleaks:
+      run: bash -euo pipefail -c 'git diff --cached --no-color -U0 | betterleaks stdin --redact'
+    shellcheck:
+      glob: "*.sh"
+      run: shellcheck {staged_files}
+    hadolint:
+      glob: "Dockerfile"
+      run: hadolint {staged_files}
+    actionlint:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: actionlint {staged_files}
+    python-tests:
+      glob: "*.py"
+      run: python3 -m unittest discover -s tests -v

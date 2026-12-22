@@ -1,1 +1,217 @@
-# k3d-gpu
+<h1 align="center">k3d-gpu</h1>
+
+<p align="center">
+  GPU-enabled <a href="https://k3s.io/">K3s</a> node images for <a href="https://k3d.io/">k3d</a>,<br>
+  built automatically on the latest NVIDIA NGC CUDA base image and published to GHCR.
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.zh.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/hoshiori-dev/k3d-gpu/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hoshiori-dev/k3d-gpu/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/hoshiori-dev/k3d-gpu/actions/workflows/build-and-push.yml"><img alt="Build and Push" src="https://github.com/hoshiori-dev/k3d-gpu/actions/workflows/build-and-push.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/hoshiori-dev/k3d-gpu"></a>
+</p>
+
+<p align="center">
+  <a href="#how-it-works">How It Works</a> · <a href="#image-tags--labels">Tags & Labels</a> ·
+  <a href="#quick-start">Quick Start</a> · <a href="#building-locally">Build Locally</a> ·
+  <a href="#automation--manual-runs">Automation</a> · <a href="#security--supply-chain">Security</a> ·
+  <a href="#development-environment">Dev Environment</a> · <a href="#references">References</a>
+</p>
+
+## How It Works
+
+Upstream `rancher/k3s` images are based on Alpine/scratch, where the NVIDIA Container Toolkit is not supported. This
+repository builds multi-architecture (`linux/amd64`, `linux/arm64`) K3s node images ready for GPU workloads in `k3d`:
+
+1. Queries NVIDIA NGC (`nvcr.io/nvidia/cuda`) once per run and selects **only the single newest multi-arch**
+   `<cuda>-base-ubuntu<version>` image tag and its immutable `sha256` digest — no CUDA version matrix is maintained.
+2. Queries `https://update.k3s.io/v1-release/channels` for the latest `stable` release and the newest active minor
+   channels (default: 3), excluding pre-releases (`-alpha`, `-beta`, `-rc`).
+3. Checks GHCR (`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>`) and queues builds **only for K3s versions not yet published**.
+4. Builds each queued K3s image sequentially (sharing the BuildKit cache for the NGC CUDA + NVIDIA Container Toolkit
+   layer) with digest-pinned `FROM` arguments, pushes to GHCR, and records SLSA build provenance attestations.
+
+Each image contains:
+
+- The latest multi-arch `nvcr.io/nvidia/cuda:<X.Y.Z>-base-ubuntu<YY.MM>` base image.
+- `nvidia-container-toolkit` installed from NVIDIA's signed APT repository and configured for `containerd` via
+  `nvidia-ctk runtime configure --runtime=containerd`.
+- K3s binaries (`/bin`), CNI/data directory (`/var/lib/rancher/k3s`), and timezone data (`/usr/share/zoneinfo`) copied
+  from `docker.io/rancher/k3s` without overwriting Ubuntu's usr-merge symlinks or `/etc/{passwd,group,os-release}`.
+- The [NVIDIA device plugin](https://github.com/NVIDIA/k8s-device-plugin) DaemonSet auto-deploy manifest baked into
+  `/var/lib/rancher/k3s/server/manifests/nvidia-device-plugin-daemonset.yaml` (with `runtimeClassName: nvidia` and
+  `FAIL_ON_INIT_ERROR=false`; `RuntimeClass/nvidia` itself is omitted because K3s v1.29+ ships it built in via
+  `manifests/runtimes.yaml`).
+
+## Image Tags & Labels
+
+All images are published to `ghcr.io/hoshiori-dev/k3d-gpu`:
+
+| Tag | Meaning |
+| --- | --- |
+| `v<major>.<minor>.<patch>-k3s<n>` | Exact K3s release (`+` replaced with `-` to satisfy OCI tag syntax). Never skipped once checked unless `force_rebuild` is set. |
+| `v<major>.<minor>` | Moving alias pointing to the latest published patch release of that active K3s minor channel. |
+| `stable` | Moving alias pointing to the current K3s `stable` channel release. |
+| `latest` | Moving alias matching `stable`. |
+
+> [!NOTE]
+> The CUDA base version is resolved to the latest multi-arch NGC image at build time and recorded in image labels
+> rather than encoded as a tag matrix.
+
+Standard OCI labels and custom metadata labels are attached to every image:
+
+- `org.opencontainers.image.base.name` / `org.opencontainers.image.base.digest` — exact NGC CUDA base tag and digest
+- `io.hoshiori.k3d-gpu.k3s-tag` / `io.hoshiori.k3d-gpu.k3s-digest` — exact K3s OCI tag and index digest
+- `io.hoshiori.k3d-gpu.cuda-tag` / `io.hoshiori.k3d-gpu.cuda-digest` — exact NGC CUDA base tag and index digest
+- `io.hoshiori.k3d-gpu.device-plugin-version` — bundled NVIDIA device plugin version
+
+Inspect the labels of a published image without pulling all layers:
+
+```bash
+docker buildx imagetools inspect --format '{{json .Image.Config.Labels}}' \
+  ghcr.io/hoshiori-dev/k3d-gpu:stable | jq
+```
+
+## Quick Start
+
+### Prerequisites
+
+On the Docker host:
+
+- NVIDIA GPU driver compatible with your workload's CUDA version
+- [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+  configured for Docker
+- Docker Engine / BuildKit
+- [`k3d`](https://k3d.io/) v5+
+- [`kubectl`](https://kubernetes.io/docs/reference/kubectl/)
+
+### Create a GPU Cluster
+
+```bash
+k3d cluster create gpu-dev \
+  --image ghcr.io/hoshiori-dev/k3d-gpu:stable \
+  --gpus all
+```
+
+### Verify with the Sample Pod
+
+Deploy [`examples/cuda-vector-add.yaml`](examples/cuda-vector-add.yaml):
+
+```bash
+kubectl apply -f examples/cuda-vector-add.yaml
+kubectl wait --for=condition=Ready pod/cuda-vector-add --timeout=120s || true
+kubectl logs -f cuda-vector-add
+```
+
+Expected output ends with `Test PASSED`.
+
+> [!IMPORTANT]
+> K3s defines `RuntimeClass/nvidia` automatically without changing the default runtime (`runc`). Every GPU Pod must
+> explicitly set `runtimeClassName: nvidia` and request `nvidia.com/gpu` resources, as shown in
+> [`examples/cuda-vector-add.yaml`](examples/cuda-vector-add.yaml).
+
+## Building Locally
+
+[`scripts/build.sh`](scripts/build.sh) automatically resolves the latest multi-arch NGC CUDA base image and the latest
+stable K3s release (both pinned by `sha256` digest) and builds for the host architecture by default:
+
+```bash
+bash scripts/build.sh
+```
+
+Override versions or push multi-arch images explicitly:
+
+```bash
+# Override specific tags
+K3S_TAG=v1.37.4-k3s1 CUDA_TAG=13.5.1-base-ubuntu26.04 bash scripts/build.sh
+
+# Build and push multi-arch image
+PUSH=true IMAGE_REPO=<owner>/k3d-gpu bash scripts/build.sh
+```
+
+Run container smoke checks (works without a physical GPU):
+
+```bash
+bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s1
+```
+
+## Automation & Manual Runs
+
+The [`Build and Push`](.github/workflows/build-and-push.yml) workflow runs:
+
+- **Daily** at `03:00 UTC` (`schedule: cron: "0 3 * * *"`), checking for the latest NGC CUDA base image and building
+  any missing K3s releases.
+- **Manually** via `workflow_dispatch` with optional inputs:
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `k3s_tag` | `""` | Optional K3s release tag override (e.g. `v1.37.4+k3s1` or `v1.37.4-k3s1`). |
+| `cuda_tag` | `""` | Optional NGC `nvidia/cuda` base tag override (e.g. `13.5.1-base-ubuntu26.04`). |
+| `force_rebuild` | `false` | Rebuild even if the target K3s tag already exists on GHCR. |
+
+## Security & Supply Chain
+
+- **Least-privilege GitHub Actions**: every workflow sets top-level `permissions: {}` and grants only the minimum
+  required permissions per job.
+- **Isolated job boundaries**:
+  - `plan` has `contents: read` and `packages: read`.
+  - `build-and-push` has `contents: read` and `packages: write`.
+  - `attest` has `id-token: write`, `attestations: write`, and `packages: read`, with **no repository checkout** so
+    untrusted code cannot run alongside signing credentials.
+- **SHA-pinned actions**: every third-party GitHub Action is pinned to an immutable 40-character commit SHA.
+- **No script injection**: workflow expressions (`${{ ... }}`) are never interpolated directly inside `run:` blocks;
+  they are passed through `env:` variables and validated by `scripts/resolve_versions.py`.
+- **Digest-pinned base images**: both `nvcr.io/nvidia/cuda` and `docker.io/rancher/k3s` are passed by `sha256` digest.
+- **No persisted credentials & bounded runtime**: every `actions/checkout` sets `persist-credentials: false`, and every
+  job sets an explicit `timeout-minutes`.
+- **Secret scanning**: [`.github/workflows/secret-scan.yml`](.github/workflows/secret-scan.yml) scans the full Git
+  history with `betterleaks`.
+
+Verify a published image's build provenance with the GitHub CLI:
+
+```bash
+gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori-dev
+```
+
+## Development Environment
+
+Both **Dev Container** and **Antigravity** environments share the same idempotent, checksum-verified setup script
+[`.agents/setup_environment.sh`](.agents/setup_environment.sh):
+
+- **Dev Container**: [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) uses
+  `mcr.microsoft.com/devcontainers/universal:2` with `common-utils`, `docker-in-docker`, `apt-packages` (`shellcheck`,
+  `jq`), `betterleaks`, `k3d` (`clusterMode: "off"`), and `lefthook`, and runs `.agents/setup_environment.sh` in
+  `postCreateCommand`.
+- **Antigravity**: [`.agents/environment.json`](.agents/environment.json) runs `bash .agents/setup_environment.sh`
+  automatically on boot.
+
+The setup script installs pinned, SHA-256-verified tools into `~/.local/bin` (when not already present): `actionlint`,
+`hadolint`, `betterleaks`, and `lefthook`, ensures `shellcheck`/`jq`/`curl`/`python3` are installed, and registers
+pre-commit hooks via [`lefthook.yml`](lefthook.yml).
+
+Run the same checks CI runs locally:
+
+```bash
+python3 -m unittest discover -s tests -v
+shellcheck scripts/*.sh .agents/setup_environment.sh
+hadolint Dockerfile
+actionlint
+betterleaks fs --redact .
+```
+
+## References
+
+- [k3d repository](https://github.com/k3d-io/k3d)
+- [k3d — Running CUDA workloads](https://k3d.io/stable/usage/advanced/cuda/)
+- [K3s repository](https://github.com/k3s-io/k3s)
+- [K3s documentation — NVIDIA Container Runtime](https://docs.k3s.io/advanced#nvidia-container-runtime)
+- [NVIDIA k8s-device-plugin](https://github.com/NVIDIA/k8s-device-plugin)
+- [NVIDIA NGC CUDA catalog](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/cuda)
+
+## License
+
+[Apache License 2.0](LICENSE)

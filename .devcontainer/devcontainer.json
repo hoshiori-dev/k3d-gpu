@@ -1,11 +1,30 @@
 {
+  "$schema": "https://raw.githubusercontent.com/devcontainers/spec/refs/heads/main/schemas/devContainer.schema.json",
+  "name": "k3d-gpu",
   "image": "mcr.microsoft.com/devcontainers/universal:2",
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {
       "configureZshAsDefaultShell": true
     },
     "ghcr.io/devcontainers/features/docker-in-docker:4": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/apt-packages:1": {
+      "packages": "shellcheck,jq"
+    },
     "ghcr.io/hoshiori-dev/devcontainer-features/betterleaks:1": {},
+    "ghcr.io/hoshiori-dev/devcontainer-features/k3d:1": {
+      "clusterMode": "off"
+    },
     "ghcr.io/hoshiori-dev/devcontainer-features/lefthook:1": {}
+  },
+  "postCreateCommand": "bash .agents/setup_environment.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-azuretools.vscode-docker",
+        "timonwong.shellcheck",
+        "redhat.vscode-yaml",
+        "EditorConfig.EditorConfig"
+      ]
+    }
   }
 }
