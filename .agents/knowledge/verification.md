@@ -6,7 +6,7 @@ Read this when calling a task done, when a check fails, or when verifying contai
 
 | When | Command | Takes | Prints |
 | --- | --- | --- | --- |
-| Before calling a task done | `just check` | under 1 s | test, lint, and secret-scan summaries; exits non-zero on failure |
+| Before calling a task done | `just check` | under 1 s | test, lint, structure-check, and secret-scan summaries; exits non-zero on failure |
 | One test module or test case | `just test-one <target>` | under 1 s | verbose unittest output for that target |
 | Live NGC/K3s version lookup | `just resolve --smoke` | 5–15 s | resolved JSON plan (requires outbound network) |
 | Local container smoke check | `just smoke` | 1–3 min | builds `k3d-gpu:local`, checks binaries/symlinks/manifest, removes image |

@@ -16,8 +16,9 @@ Commit-hook budget: 10 seconds on a typical commit.
 | Unit tests | `python3 -m unittest` | yes (`*.py`) | `just test` | `CI / lint-and-test` |
 | Structure & parity | Python in `just/checks.just` | yes (workflows, `mise.toml`, `flake.nix`) | `just check-structure` | `CI / lint-and-test` |
 | Container smoke build | `scripts/build.sh` + `scripts/smoke-test.sh` | no (over budget) | `just smoke` | `CI / build-smoke` |
+| Harness integrity (advisory) | Python in `just/harness.just` | no | `just check-harness` | `CI / harness-check` (non-blocking) |
 
-`CI / ci-gate` passes only when `lint-and-test` and `build-smoke` both succeed; a skipped, cancelled, or failed job fails `ci-gate`.
+`CI / ci-gate` passes only when `lint-and-test` and `build-smoke` both succeed; a skipped, cancelled, or failed blocking job fails `ci-gate`. `CI / harness-check` runs with `continue-on-error: true` and does not block `ci-gate`.
 
 ## Changing a rule
 
@@ -32,8 +33,9 @@ Hard read-only, never changed by an agent:
 
 - `.github/workflows/secret-scan.yml`
 - The `betterleaks` hook in `lefthook.yml`
+- `.agents/knowledge/authority.md`
 
-A refusal from either is a policy boundary; report it.
+A refusal from any of these is a policy boundary; report it.
 
 ## Custom checks
 
