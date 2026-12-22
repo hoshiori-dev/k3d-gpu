@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
@@ -13,6 +14,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import resolve_versions as rv  # noqa: E402
+
+
+def _parse_url(url: str) -> tuple[str, str]:
+    parsed = urllib.parse.urlparse(url)
+    return parsed.hostname or "", parsed.path
 
 
 def _json_response(
@@ -116,9 +122,10 @@ class ResolveVersionsTest(unittest.TestCase):
         digest_good = "sha256:" + "b" * 64
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-            if "proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if url.endswith("/tags/list"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(
                     200,
                     {
@@ -128,9 +135,9 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if url.endswith("/13.5.1-base-ubuntu26.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64")])
-            if url.endswith("/13.5.0-base-ubuntu24.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.0-base-ubuntu24.04":
                 return _make_manifest(
                     [("linux", "amd64"), ("linux", "arm64")],
                     digest=digest_good,
@@ -148,9 +155,10 @@ class ResolveVersionsTest(unittest.TestCase):
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
             nonlocal tags_list_calls
-            if "proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if url.endswith("/tags/list"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 tags_list_calls += 1
                 return _json_response(
                     200,
@@ -163,13 +171,13 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if url.endswith("/13.5.1-base-ubuntu26.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=d135)
-            if url.endswith("/13.4.3-base-ubuntu26.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.4.3-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64")])
-            if url.endswith("/13.4.2-base-ubuntu24.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.4.2-base-ubuntu24.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=d134)
-            if url.endswith("/13.2.1-base-ubuntu24.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.2.1-base-ubuntu24.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=d132)
             raise AssertionError(f"Unexpected request: {method} {url}")
 
@@ -349,7 +357,8 @@ class ResolveVersionsTest(unittest.TestCase):
 
         def make_http(token_status: int, head_status: int, digest_header: str | None = valid_digest):
             def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-                if "ghcr.io/token" in url:
+                host, path = _parse_url(url)
+                if host == "ghcr.io" and path == "/token":
                     if token_status == 200:
                         return _json_response(200, {"token": "ghcr-tok"})
                     return _json_response(token_status, {"errors": []})
@@ -380,20 +389,32 @@ class ResolveVersionsTest(unittest.TestCase):
         dockerhub_calls: dict[str, int] = {}
         ghcr_token_calls = 0
 
+        existing_tags = {
+            "v1.37.4-k3s1-cu135",
+            "v1.37-cu135",
+            "stable-cu135",
+            "latest-cu135",
+            "v1.37.4-k3s1",
+            "v1.37",
+            "stable",
+            "latest",
+        }
+
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
             nonlocal ghcr_token_calls
-            if "nvcr.io/proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(
                     200,
                     {"tags": ["13.5.1-base-ubuntu26.04", "13.2.1-base-ubuntu24.04"]},
                 )
-            if url.endswith("/13.5.1-base-ubuntu26.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_135_digest)
-            if url.endswith("/13.2.1-base-ubuntu24.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.2.1-base-ubuntu24.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_132_digest)
-            if "update.k3s.io" in url:
+            if host == "update.k3s.io" and path == "/v1-release/channels":
                 return _json_response(
                     200,
                     {
@@ -404,29 +425,18 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if "ghcr.io/token" in url:
+            if host == "ghcr.io" and path == "/token":
                 ghcr_token_calls += 1
                 return _json_response(200, {"token": "ghcr-tok"})
-            if "ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/" in url and any(
-                url.endswith(f"/manifests/{tag}")
-                for tag in (
-                    "v1.37.4-k3s1-cu135",
-                    "v1.37-cu135",
-                    "stable-cu135",
-                    "latest-cu135",
-                    "v1.37.4-k3s1",
-                    "v1.37",
-                    "stable",
-                    "latest",
-                )
-            ):
-                return 200, {"docker-content-digest": existing_digest}, b""
-            if "ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/" in url:
+            if host == "ghcr.io" and path.startswith("/v2/hoshiori-dev/k3d-gpu/manifests/"):
+                tag = path.rsplit("/", 1)[-1]
+                if tag in existing_tags:
+                    return 200, {"docker-content-digest": existing_digest}, b""
                 return 404, {}, b""
-            if "auth.docker.io/token" in url:
+            if host == "auth.docker.io" and path == "/token":
                 return _json_response(200, {"token": "dh-tok"})
-            if "registry-1.docker.io/v2/rancher/k3s/manifests/" in url:
-                tag = url.rsplit("/", 1)[-1]
+            if host == "registry-1.docker.io" and path.startswith("/v2/rancher/k3s/manifests/"):
+                tag = path.rsplit("/", 1)[-1]
                 dockerhub_calls[tag] = dockerhub_calls.get(tag, 0) + 1
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=k3s_digest)
             raise AssertionError(f"Unexpected request: {method} {url}")
@@ -473,9 +483,10 @@ class ResolveVersionsTest(unittest.TestCase):
         k3s_digest = "sha256:" + "d" * 64
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-            if "nvcr.io/proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(
                     200,
                     {
@@ -486,9 +497,9 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if url.endswith("/13.5.1-base-ubuntu26.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_135_digest)
-            if "update.k3s.io" in url:
+            if host == "update.k3s.io" and path == "/v1-release/channels":
                 return _json_response(
                     200,
                     {
@@ -499,9 +510,9 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if "auth.docker.io/token" in url:
+            if host == "auth.docker.io" and path == "/token":
                 return _json_response(200, {"token": "dh-tok"})
-            if "registry-1.docker.io/v2/rancher/k3s/manifests/" in url:
+            if host == "registry-1.docker.io" and path.startswith("/v2/rancher/k3s/manifests/"):
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=k3s_digest)
             raise AssertionError(f"Unexpected request: {method} {url}")
 
@@ -522,25 +533,26 @@ class ResolveVersionsTest(unittest.TestCase):
         k3s_digest = "sha256:" + "d" * 64
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-            if "nvcr.io/proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(
                     200,
                     {"tags": ["13.4.3-base-ubuntu26.04", "13.2.1-base-ubuntu24.04"]},
                 )
-            if url.endswith("/13.4.3-base-ubuntu26.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.4.3-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=d134)
-            if url.endswith("/13.2.1-base-ubuntu24.04"):
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.2.1-base-ubuntu24.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=d132)
-            if "update.k3s.io" in url:
+            if host == "update.k3s.io" and path == "/v1-release/channels":
                 return _json_response(
                     200,
                     {"data": [{"id": "stable", "latest": "v1.36.8+k3s1"}, {"id": "v1.36", "latest": "v1.36.8+k3s1"}]},
                 )
-            if "auth.docker.io/token" in url:
+            if host == "auth.docker.io" and path == "/token":
                 return _json_response(200, {"token": "dh-tok"})
-            if "registry-1.docker.io/v2/rancher/k3s/manifests/" in url:
+            if host == "registry-1.docker.io" and path.startswith("/v2/rancher/k3s/manifests/"):
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=k3s_digest)
             raise AssertionError(f"Unexpected request: {method} {url}")
 
@@ -579,15 +591,16 @@ class ResolveVersionsTest(unittest.TestCase):
         }
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-            if "nvcr.io/proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
-            if "nvcr.io/v2/nvidia/cuda/manifests/" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _json_response(200, variant_index, {"docker-content-digest": cuda_digest})
-            if "auth.docker.io/token" in url:
+            if host == "auth.docker.io" and path == "/token":
                 return _json_response(200, {"token": "dh-tok"})
-            if "registry-1.docker.io/v2/rancher/k3s/manifests/" in url:
+            if host == "registry-1.docker.io" and path.startswith("/v2/rancher/k3s/manifests/"):
                 return _json_response(200, variant_index, {"docker-content-digest": k3s_digest})
             raise AssertionError(f"Unexpected request: {method} {url}")
 
@@ -600,14 +613,18 @@ class ResolveVersionsTest(unittest.TestCase):
         exact_digest = "sha256:" + "2" * 64
         old_digest = "sha256:" + "3" * 64
 
+        current_tags = {"v1.37.4-k3s1-cu135", "v1.37-cu135", "stable-cu135", "latest-cu135", "v1.37"}
+        stale_tags = {"v1.37.4-k3s1", "stable", "latest"}
+
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-            if "nvcr.io/proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
-            if "nvcr.io/v2/nvidia/cuda/manifests/" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_digest)
-            if "update.k3s.io" in url:
+            if host == "update.k3s.io" and path == "/v1-release/channels":
                 return _json_response(
                     200,
                     {
@@ -617,18 +634,14 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if "ghcr.io/token" in url:
+            if host == "ghcr.io" and path == "/token":
                 return _json_response(200, {"token": "ghcr-tok"})
-            if any(
-                url.endswith(f"/manifests/{tag}")
-                for tag in ("v1.37.4-k3s1-cu135", "v1.37-cu135", "stable-cu135", "latest-cu135", "v1.37")
-            ):
-                return 200, {"docker-content-digest": exact_digest}, b""
-            if any(
-                url.endswith(f"/manifests/{tag}")
-                for tag in ("v1.37.4-k3s1", "stable", "latest")
-            ):
-                return 200, {"docker-content-digest": old_digest}, b""
+            if host == "ghcr.io" and path.startswith("/v2/hoshiori-dev/k3d-gpu/manifests/"):
+                tag = path.rsplit("/", 1)[-1]
+                if tag in current_tags:
+                    return 200, {"docker-content-digest": exact_digest}, b""
+                if tag in stale_tags:
+                    return 200, {"docker-content-digest": old_digest}, b""
             raise AssertionError(f"Unexpected request: {method} {url}")
 
         plan = rv.resolve_plan(
@@ -666,13 +679,14 @@ class ResolveVersionsTest(unittest.TestCase):
         exact_digest = "sha256:" + "2" * 64
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-            if "nvcr.io/proxy_auth" in url:
+            host, path = _parse_url(url)
+            if host == "nvcr.io" and path == "/proxy_auth":
                 return _json_response(200, {"token": "ngc-tok"})
-            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
                 return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
-            if "nvcr.io/v2/nvidia/cuda/manifests/" in url:
+            if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
                 return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_digest)
-            if "update.k3s.io" in url:
+            if host == "update.k3s.io" and path == "/v1-release/channels":
                 return _json_response(
                     200,
                     {
@@ -682,9 +696,9 @@ class ResolveVersionsTest(unittest.TestCase):
                         ]
                     },
                 )
-            if "ghcr.io/token" in url:
+            if host == "ghcr.io" and path == "/token":
                 return _json_response(200, {"token": "ghcr-tok"})
-            if "ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/" in url:
+            if host == "ghcr.io" and path.startswith("/v2/hoshiori-dev/k3d-gpu/manifests/"):
                 return 200, {"docker-content-digest": exact_digest}, b""
             raise AssertionError(f"Unexpected request: {method} {url}")
 
@@ -725,7 +739,8 @@ class ResolveVersionsTest(unittest.TestCase):
 
         def make_http(head_digest: str | None, get_digest: str | None):
             def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
-                if "ghcr.io/token" in url:
+                host, path = _parse_url(url)
+                if host == "ghcr.io" and path == "/token":
                     return _json_response(200, {"token": "ghcr-tok"})
                 chosen = head_digest if method == "HEAD" else get_digest
                 resp_headers = {"docker-content-digest": chosen} if chosen is not None else {}
