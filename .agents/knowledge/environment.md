@@ -39,6 +39,7 @@ Hard read-only (never edit as an agent; report if one blocks a task):
 
 - `.github/workflows/secret-scan.yml` (by convention)
 - The `betterleaks` hook in `lefthook.yml` (by convention)
+- `.agents/knowledge/authority.md` (by convention)
 
 Soft read-only (see `.agents/knowledge/checks.md` for the rule against weakening checks):
 

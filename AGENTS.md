@@ -5,6 +5,9 @@ Automated multi-architecture GPU-enabled K3s node images built on the latest NVI
 ## Always
 
 - Never commit secrets, credentials, or personal data.
+- Act autonomously only on reversible, internal work; outward or irreversible actions (`git push`, `gh` writes, `docker push`, remote settings, deleting others' work) require explicit authorisation or enter the pending decisions list.
+- Never retry a refused policy or hook boundary by another route, and never weaken checks, hooks, or authority rules to pass a task.
+- Use Conventional Commits with no AI or tool attribution.
 - Run `just check` before reporting work done; work with a red check is not done.
 
 ## Premises
@@ -24,6 +27,7 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | Checking or changing the harness itself, or when a premise above no longer holds | `.agents/knowledge/harness-decisions.md` |
 | Before calling a task done, when a check fails, or when verifying container image changes | `.agents/knowledge/verification.md` |
 | Changing a check, a hook, or a CI workflow, or when a check fails | `.agents/knowledge/checks.md` |
+| About to push, open or edit a pull request, publish an image, change a remote setting, delete user-authored files, or when an action is refused | `.agents/knowledge/authority.md` |
 
 ## Validation
 
