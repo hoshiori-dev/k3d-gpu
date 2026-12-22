@@ -209,7 +209,7 @@ declared in [`mise.toml`](mise.toml) and [`flake.nix`](flake.nix):
 [`.agents/setup_environment.sh`](.agents/setup_environment.sh) stays minimal and idempotent: it bootstraps a
 SHA-256-verified `mise` binary only if missing, runs `mise install`, registers pre-commit hooks via
 [`lefthook.yml`](lefthook.yml), and installs the [`harness-md`](https://github.com/hoshiori-dev/harness.md) Antigravity
-plugin (via `agy plugin install https://github.com/hoshiori-dev/harness.md`, or by staging it into
+plugin from a pinned, verified commit SHA (passed to `agy plugin install`, or staged into
 `~/.gemini/config/plugins/harness-md` in cloud Antigravity environments without the `agy` CLI; skipped when
 `CI=true` or `GITHUB_ACTIONS=true`).
 

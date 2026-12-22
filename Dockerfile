@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-ARG K3S_IMAGE=docker.io/rancher/k3s:v1.37.4-k3s1
-ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.5.1-base-ubuntu26.04
+ARG K3S_IMAGE=docker.io/rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
+ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.5.1-base-ubuntu26.04@sha256:60d3d6ccdb4693d4d03ddbbfad23aa49a230f4fe9811010e5d60f889966a85c8
 
 # hadolint ignore=DL3006
 FROM ${K3S_IMAGE} AS k3s

@@ -24,6 +24,7 @@ REQUIRED_PLATFORMS = ("linux/amd64", "linux/arm64")
 CUDA_BASE_TAG_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)-base-ubuntu(\d+)\.(\d+)$")
 SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SAFE_REPO_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99}$")
+SAFE_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 K3S_MINOR_CHANNEL_RE = re.compile(r"^v(\d+)\.(\d+)$")
 K3S_PRERELEASE_RE = re.compile(r"-(alpha|beta|rc)", re.IGNORECASE)
 K3S_VERSION_MINOR_RE = re.compile(r"^(v\d+\.\d+)\.\d+-k3s\d+$")
@@ -271,6 +272,8 @@ def discover_k3s_candidates(
         if not latest:
             continue
         if cid == "stable":
+            if K3S_PRERELEASE_RE.search(latest):
+                raise RuntimeError(f"Refusing prerelease K3s stable channel version: {latest}")
             stable_release = latest
             continue
         match = K3S_MINOR_CHANNEL_RE.match(cid)
@@ -378,13 +381,28 @@ def ghcr_tag_digest(
     }
     status, hdrs, _ = http_request("HEAD", manifest_url, manifest_headers)
     if status == 200:
-        return hdrs.get("docker-content-digest", "")
+        digest = hdrs.get("docker-content-digest", "").strip()
+        if SAFE_DIGEST_RE.match(digest):
+            return digest
+        get_status, get_hdrs, _ = http_request("GET", manifest_url, manifest_headers)
+        if get_status == 200:
+            get_digest = get_hdrs.get("docker-content-digest", "").strip()
+            if SAFE_DIGEST_RE.match(get_digest):
+                return get_digest
+        raise RuntimeError(
+            f"GHCR returned HTTP 200 without a valid digest for {validated_repo}:{validated_tag}"
+        )
     if status == 404:
         return None
     if status == 403:
         get_status, get_hdrs, get_body = http_request("GET", manifest_url, manifest_headers)
         if get_status == 200:
-            return get_hdrs.get("docker-content-digest", "")
+            get_digest = get_hdrs.get("docker-content-digest", "").strip()
+            if SAFE_DIGEST_RE.match(get_digest):
+                return get_digest
+            raise RuntimeError(
+                f"GHCR returned HTTP 200 without a valid digest for {validated_repo}:{validated_tag}"
+            )
         if get_status == 404:
             return None
         try:

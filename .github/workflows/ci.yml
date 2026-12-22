@@ -42,18 +42,15 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import pathlib
-          try:
-              import yaml
-          except ImportError:
-              print("PyYAML not installed; skipping YAML parse check")
-          else:
-              for path in [
-                  "manifests/nvidia-device-plugin-daemonset.yaml",
-                  "examples/cuda-vector-add.yaml",
-                  "lefthook.yml",
-              ]:
-                  list(yaml.safe_load_all(pathlib.Path(path).read_text(encoding="utf-8")))
-                  print(f"OK: {path}")
+          import yaml
+
+          for path in [
+              "manifests/nvidia-device-plugin-daemonset.yaml",
+              "examples/cuda-vector-add.yaml",
+              "lefthook.yml",
+          ]:
+              list(yaml.safe_load_all(pathlib.Path(path).read_text(encoding="utf-8")))
+              print(f"OK: {path}")
           PY
 
   build-smoke:

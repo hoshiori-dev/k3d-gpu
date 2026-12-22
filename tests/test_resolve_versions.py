@@ -149,19 +149,24 @@ class ResolveVersionsTest(unittest.TestCase):
         )
 
     def test_ghcr_tag_exists_statuses(self) -> None:
-        def make_http(token_status: int, head_status: int):
+        valid_digest = "sha256:" + "a" * 64
+
+        def make_http(token_status: int, head_status: int, digest_header: str | None = valid_digest):
             def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
                 if "ghcr.io/token" in url:
                     if token_status == 200:
                         return _json_response(200, {"token": "ghcr-tok"})
                     return _json_response(token_status, {"errors": []})
-                return head_status, {}, b""
+                resp_headers = {"docker-content-digest": digest_header} if digest_header is not None else {}
+                return head_status, resp_headers, b""
 
             return fake_http
 
         self.assertTrue(rv.ghcr_tag_exists(make_http(200, 200), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1"))
         self.assertFalse(rv.ghcr_tag_exists(make_http(200, 404), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1"))
         self.assertFalse(rv.ghcr_tag_exists(make_http(403, 0), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1"))
+        with self.assertRaises(RuntimeError):
+            rv.ghcr_tag_exists(make_http(200, 200, digest_header=""), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1")
         with self.assertRaises(RuntimeError):
             rv.ghcr_tag_exists(
                 make_http(401, 0),
@@ -174,6 +179,7 @@ class ResolveVersionsTest(unittest.TestCase):
     def test_resolve_plan_skips_existing_and_respects_force_rebuild(self) -> None:
         cuda_digest = "sha256:" + "c" * 64
         k3s_digest = "sha256:" + "d" * 64
+        existing_digest = "sha256:" + "9" * 64
 
         def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
             if "nvcr.io/proxy_auth" in url:
@@ -195,8 +201,11 @@ class ResolveVersionsTest(unittest.TestCase):
                 )
             if "ghcr.io/token" in url:
                 return _json_response(200, {"token": "ghcr-tok"})
-            if "ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/v1.37.4-k3s1" in url:
-                return 200, {}, b""
+            if any(
+                f"ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/{tag}" in url
+                for tag in ("v1.37.4-k3s1", "v1.37", "stable", "latest")
+            ):
+                return 200, {"docker-content-digest": existing_digest}, b""
             if "ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/v1.36.8-k3s1" in url:
                 return 404, {}, b""
             if "auth.docker.io/token" in url:
@@ -345,6 +354,44 @@ class ResolveVersionsTest(unittest.TestCase):
         content = manifest_path.read_text(encoding="utf-8")
         self.assertIn("image: nvcr.io/nvidia/k8s-device-plugin:v0.20.2@sha256:", content)
         self.assertEqual(rv.read_device_plugin_version(manifest_path), "v0.20.2")
+
+    def test_discover_k3s_candidates_rejects_prerelease_stable_channel(self) -> None:
+        def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
+            return _json_response(
+                200,
+                {
+                    "data": [
+                        {"id": "stable", "latest": "v1.38.0-rc1+k3s1"},
+                        {"id": "v1.37", "latest": "v1.37.4+k3s1"},
+                    ]
+                },
+            )
+
+        with self.assertRaises(RuntimeError):
+            rv.discover_k3s_candidates(fake_http, minor_count=1)
+
+    def test_ghcr_tag_digest_rejects_200_without_valid_digest(self) -> None:
+        valid_digest = "sha256:" + "b" * 64
+
+        def make_http(head_digest: str | None, get_digest: str | None):
+            def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
+                if "ghcr.io/token" in url:
+                    return _json_response(200, {"token": "ghcr-tok"})
+                chosen = head_digest if method == "HEAD" else get_digest
+                resp_headers = {"docker-content-digest": chosen} if chosen is not None else {}
+                return 200, resp_headers, b""
+
+            return fake_http
+
+        # HEAD missing digest falls back to GET and returns valid digest.
+        self.assertEqual(
+            rv.ghcr_tag_digest(make_http(None, valid_digest), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1"),
+            valid_digest,
+        )
+        # Empty or malformed digest on both HEAD and GET fails closed.
+        for bad in (None, "", "sha256:not-a-digest"):
+            with self.assertRaises(RuntimeError):
+                rv.ghcr_tag_digest(make_http(bad, bad), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1")
 
 
 if __name__ == "__main__":
