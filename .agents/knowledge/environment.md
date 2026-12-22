@@ -4,7 +4,7 @@ Read this when a command hangs or prompts, before touching a credential, contain
 
 ## Where you run
 
-Work runs either inside the dev container defined in `.devcontainer/devcontainer.json` (Ubuntu universal image with Docker-in-Docker, Nix with flakes enabled, the `agy` CLI, and `mise`) or in a cloud workspace bootstrapped from `.agents/environment.json` via `.agents/setup_environment.sh`. Outbound network access is open to public registries and hosts (`nvcr.io`, `docker.io`, `ghcr.io`, `update.k3s.io`, `github.com`).
+Work runs either inside the dev container defined in `.devcontainer/devcontainer.json` (Ubuntu Noble base image with Docker-in-Docker, Git, Git LFS, GitHub CLI, `kubectl`/`helm`/`minikube`, Nix with flakes enabled, Python, `k3d`, the `agy` CLI, and `mise`) or in a cloud workspace bootstrapped from `.agents/environment.json` via `.agents/setup_environment.sh`. Outbound network access is open to public registries and hosts (`nvcr.io`, `docker.io`, `ghcr.io`, `update.k3s.io`, `github.com`).
 
 ## Credentials
 
