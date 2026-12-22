@@ -143,7 +143,7 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
 
 The [`Build and Push`](.github/workflows/build-and-push.yml) workflow runs:
 
-- **Daily** at `03:00 UTC` (`schedule: cron: "0 3 * * *"`), checking for the latest NGC CUDA base image and building
+- **Daily** at `03:18 UTC` (`schedule: cron: "18 3 * * *"`), checking for the latest NGC CUDA base image and building
   any missing K3s releases.
 - **Manually** via `workflow_dispatch` with optional inputs:
 

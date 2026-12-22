@@ -131,7 +131,7 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
 
 [`Build and Push`](.github/workflows/build-and-push.yml) 工作流支持：
 
-- **定时运行**：每天 `03:00 UTC`（`schedule: cron: "0 3 * * *"`）自动检查最新的 NGC CUDA 基础镜像，并为尚未发布的 K3s 版本构建推送镜像。
+- **定时运行**：每天 `03:18 UTC`（`schedule: cron: "18 3 * * *"`）自动检查最新的 NGC CUDA 基础镜像，并为尚未发布的 K3s 版本构建推送镜像。
 - **手动触发**：通过 `workflow_dispatch` 触发，支持以下可选参数：
 
 | 参数 | 默认值 | 说明 |
