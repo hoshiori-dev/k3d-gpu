@@ -15,3 +15,6 @@ pre-commit:
     python-tests:
       glob: "*.py"
       run: python3 -m unittest discover -s tests -v
+    structure:
+      glob: "{.github/workflows/*.{yml,yaml},mise.toml,flake.nix}"
+      run: just check-structure

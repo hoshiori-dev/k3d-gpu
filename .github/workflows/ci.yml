@@ -29,10 +29,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Python unit tests
-        run: mise run test
+        run: just test
 
       - name: Run linters
-        run: mise run lint
+        run: just lint
+
+      - name: Run structure checks
+        run: just check-structure
 
       - name: Validate YAML files
         run: |
@@ -90,3 +93,23 @@ jobs:
             bash scripts/build.sh
 
           bash scripts/smoke-test.sh "${local_image}" "${k3s_tag}"
+
+  # harness: advisory self-check job slot
+
+  ci-gate:
+    if: always()
+    needs: [lint-and-test, build-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every blocking CI job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${RESULTS}"
+          if jq -e 'any(.[]; .result != "success")' <<< "${RESULTS}" >/dev/null; then
+            echo "::error::One or more required CI jobs did not succeed."
+            exit 1
+          fi

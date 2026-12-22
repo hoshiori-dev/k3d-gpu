@@ -14,5 +14,5 @@ import 'just/image.just'
 default:
     @just --list
 
-# Run all fast local checks (unit tests, linters, and secret scan).
-check: test lint secret-scan
+# Run all fast local checks (unit tests, linters, structure checks, and secret scan).
+check: test lint check-structure secret-scan

@@ -23,6 +23,7 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | A command hangs or prompts, before touching a credential, container configuration, hook, or check configuration, or when asked what this environment can reach | `.agents/knowledge/environment.md` |
 | Checking or changing the harness itself, or when a premise above no longer holds | `.agents/knowledge/harness-decisions.md` |
 | Before calling a task done, when a check fails, or when verifying container image changes | `.agents/knowledge/verification.md` |
+| Changing a check, a hook, or a CI workflow, or when a check fails | `.agents/knowledge/checks.md` |
 
 ## Validation
 
@@ -30,6 +31,7 @@ Designed for the conditions below. If one stops holding, say so once with your t
 | --- | --- |
 | All fast checks | `just check` |
 | Single test module or case | `just test-one <target>` |
+| Workflow security and tool parity | `just check-structure` |
 | Local container smoke check (no GPU) | `just smoke` |
 
 ## Keep In Sync

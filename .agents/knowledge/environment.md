@@ -40,7 +40,7 @@ Hard read-only (never edit as an agent; report if one blocks a task):
 - `.github/workflows/secret-scan.yml` (by convention)
 - The `betterleaks` hook in `lefthook.yml` (by convention)
 
-Soft read-only (never weaken rules, assertions, or thresholds to make a failing check pass):
+Soft read-only (see `.agents/knowledge/checks.md` for the rule against weakening checks):
 
 - `mise.toml`, `flake.nix`, `lefthook.yml`, `justfile`, `just/*.just`
 - `.github/workflows/ci.yml`, `.github/workflows/build-and-push.yml`
