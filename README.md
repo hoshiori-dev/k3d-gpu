@@ -33,7 +33,8 @@ repository builds multi-architecture (`linux/amd64`, `linux/arm64`) K3s node ima
    channels (default: 3), excluding pre-releases (`-alpha`, `-beta`, `-rc`).
 3. Checks GHCR (`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>`) and queues builds **only for K3s versions not yet published**.
 4. Builds each queued K3s image sequentially (sharing the BuildKit cache for the NGC CUDA + NVIDIA Container Toolkit
-   layer) with digest-pinned `FROM` arguments, pushes to GHCR, and records SLSA build provenance attestations.
+   layer) with digest-pinned `FROM` arguments, pushes to GHCR, records SLSA build provenance attestations, and signs
+   each published digest with keyless Cosign v3 (new Sigstore bundle / OCI referrers format).
 
 Each image contains:
 
@@ -162,6 +163,8 @@ The [`Build and Push`](.github/workflows/build-and-push.yml) workflow runs:
   - `build-and-push` has `contents: read` and `packages: write`.
   - `attest` has `id-token: write`, `attestations: write`, and `packages: read`, with **no repository checkout** so
     untrusted code cannot run alongside signing credentials.
+  - `sign` has `id-token: write` and `packages: write`, with **no repository checkout**, and signs each newly published
+    image digest using keyless Cosign v3 (Sigstore bundle stored via OCI referrers).
 - **SHA-pinned actions**: every third-party GitHub Action is pinned to an immutable 40-character commit SHA.
 - **No script injection**: workflow expressions (`${{ ... }}`) are never interpolated directly inside `run:` blocks;
   they are passed through `env:` variables and validated by `scripts/resolve_versions.py`.
@@ -175,6 +178,15 @@ Verify a published image's build provenance with the GitHub CLI:
 
 ```bash
 gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori-dev
+```
+
+Verify a published image's Cosign v3 signature (Sigstore bundle via OCI referrers):
+
+```bash
+cosign verify \
+  --certificate-identity "https://github.com/hoshiori-dev/k3d-gpu/.github/workflows/build-and-push.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  ghcr.io/hoshiori-dev/k3d-gpu:stable
 ```
 
 ## Development Environment

@@ -28,4 +28,4 @@ Include the exact verification commands run and their outcomes (pass/fail summar
 Automated checks do not require or detect a physical NVIDIA GPU. Report these items as unverified when no GPU host is available:
 
 - On a Docker host with an NVIDIA driver and NVIDIA Container Toolkit configured for Docker, create a cluster with `k3d cluster create gpu-dev --image <image> --gpus all`, apply `examples/cuda-vector-add.yaml`, and confirm `kubectl logs -f cuda-vector-add` ends with `Test PASSED`.
-- After publishing to GHCR, confirm package visibility and verify provenance with `gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori-dev`.
+- After publishing to GHCR, confirm package visibility, verify provenance with `gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori-dev`, and verify the Cosign v3 signature with `cosign verify --certificate-identity "https://github.com/hoshiori-dev/k3d-gpu/.github/workflows/build-and-push.yml@refs/heads/main" --certificate-oidc-issuer "https://token.actions.githubusercontent.com" ghcr.io/hoshiori-dev/k3d-gpu:stable`.

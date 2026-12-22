@@ -201,3 +201,37 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: subjects.txt
+
+  sign:
+    needs: build-and-push
+    if: needs.build-and-push.outputs.subjects != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      packages: write
+    steps:
+      # Installs SHA-verified cosign v3.1.5 (new Sigstore bundle / OCI referrers format by default).
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign published image digests with Cosign
+        env:
+          SUBJECTS: ${{ needs.build-and-push.outputs.subjects }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r line; do
+            [[ -z "${line}" ]] && continue
+            if [[ ! "${line}" =~ ^([0-9a-f]{64})[[:space:]]+(ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99})$ ]]; then
+              echo "error: unexpected subject line: ${line}" >&2
+              exit 1
+            fi
+            hex_digest="${BASH_REMATCH[1]}"
+            image_repo="${BASH_REMATCH[2]}"
+            cosign sign --yes "${image_repo}@sha256:${hex_digest}"
+          done <<< "${SUBJECTS}"

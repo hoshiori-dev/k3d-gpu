@@ -8,7 +8,7 @@ Work runs either inside the dev container defined in `.devcontainer/devcontainer
 
 ## Credentials
 
-- `GITHUB_TOKEN`: in GitHub Actions, scoped per job (`contents: read` by default; `packages: read` in the `plan` and `attest` jobs; `packages: write` only in the `build-and-push` job; `id-token: write` and `attestations: write` only in the `attest` job).
+- `GITHUB_TOKEN`: in GitHub Actions, scoped per job (`contents: read` by default; `packages: read` in the `plan` and `attest` jobs; `packages: write` in the `build-and-push` and `sign` jobs; `id-token: write` in the `attest` and `sign` jobs; `attestations: write` only in the `attest` job).
 - Local `git` and `gh` credentials: supplied by the host or workspace environment.
 
 Never print, copy, or commit a credential's value. Never widen a token or add a credential; ask the owner.

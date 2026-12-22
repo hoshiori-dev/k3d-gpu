@@ -31,7 +31,7 @@
 1. 每次运行仅查询一次 NVIDIA NGC（`nvcr.io/nvidia/cuda`），只选取**最新的单个多架构** `<cuda>-base-ubuntu<version>` 镜像标签及其不可变的 `sha256` 摘要，不维护 CUDA 版本矩阵。
 2. 查询 `https://update.k3s.io/v1-release/channels`，获取当前 `stable` 渠道版本和最新的活跃次要版本渠道（默认：3 个），自动排除预发布版本（`-alpha`、`-beta`、`-rc`）。
 3. 检查 GHCR（`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>`），**仅对尚未发布的 K3s 版本**加入构建队列。
-4. 按顺序逐个构建队列中的 K3s 镜像（共享 NGC CUDA + NVIDIA Container Toolkit 层的 BuildKit 缓存），通过摘要锁定 `FROM` 参数，推送至 GHCR，并生成 SLSA 构建来源证明（attestation）。
+4. 按顺序逐个构建队列中的 K3s 镜像（共享 NGC CUDA + NVIDIA Container Toolkit 层的 BuildKit 缓存），通过摘要锁定 `FROM` 参数，推送至 GHCR，生成 SLSA 构建来源证明（attestation），并使用无密钥 Cosign v3（新 Sigstore bundle / OCI referrers 格式）对每个已发布摘要签名。
 
 每个镜像包含：
 
@@ -147,6 +147,7 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
   - `plan` 仅拥有 `contents: read` 与 `packages: read`。
   - `build-and-push` 仅拥有 `contents: read` 与 `packages: write`。
   - `attest` 拥有 `id-token: write`、`attestations: write` 与 `packages: read`，且**不检出仓库代码**，防止任何代码在签名凭据上下文中执行。
+  - `sign` 仅拥有 `id-token: write` 与 `packages: write`，且**不检出仓库代码**，使用无密钥 Cosign v3（通过 OCI referrers 存储的新 Sigstore bundle 格式）对每个新发布的镜像摘要进行签名。
 - **SHA 锁定 Action**：所有第三方 GitHub Action 均锁定到不可变的 40 位 commit SHA。
 - **防命令注入**：绝不在 `run:` 块中直接插值 `${{ ... }}`，全部通过 `env:` 传递，并由 `scripts/resolve_versions.py` 校验输入格式。
 - **基础镜像摘要锁定**：`nvcr.io/nvidia/cuda` 与 `docker.io/rancher/k3s` 均通过 `sha256` 摘要传入构建。
@@ -157,6 +158,15 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
 
 ```bash
 gh attestation verify oci://ghcr.io/hoshiori-dev/k3d-gpu:stable --owner hoshiori-dev
+```
+
+使用 Cosign v3 验证已发布镜像的签名（通过 OCI referrers 存储的 Sigstore bundle）：
+
+```bash
+cosign verify \
+  --certificate-identity "https://github.com/hoshiori-dev/k3d-gpu/.github/workflows/build-and-push.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  ghcr.io/hoshiori-dev/k3d-gpu:stable
 ```
 
 ## 开发环境
