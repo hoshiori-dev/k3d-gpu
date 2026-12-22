@@ -218,8 +218,9 @@ declared in [`mise.toml`](mise.toml) and [`flake.nix`](flake.nix):
 - **Nix**: run `nix develop` for a declarative dev shell containing the same tools (plus `mise`, `git`, `curl`, and
   `python3`).
 - **Dev Container**: [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) uses
-  `mcr.microsoft.com/devcontainers/universal:2` with `common-utils`, `docker-in-docker`, `nix` (with flakes enabled),
-  `antigravity` (`agy` CLI), and `mise`, and runs `.agents/setup_environment.sh` in `postCreateCommand`.
+  `mcr.microsoft.com/devcontainers/base:noble` with `common-utils`, `docker-in-docker`, `git`, `git-lfs`, `github-cli`,
+  `kubectl-helm-minikube`, `nix` (with flakes enabled), `python`, `antigravity` (`agy` CLI), `k3d`, and `mise`, and
+  runs `.agents/setup_environment.sh` in `postCreateCommand`.
 - **Antigravity**: [`.agents/environment.json`](.agents/environment.json) runs `bash .agents/setup_environment.sh`
   automatically on boot.
 
