@@ -117,17 +117,35 @@ def format_cuda_suffix(cuda_minor: str) -> str:
     return f"cu{major}{minor}"
 
 
+def _validate_digest(digest: str, context: str) -> str:
+    """Validate an OCI manifest digest header against the full 64-hex sha256 format."""
+    cleaned = digest.strip()
+    if not SAFE_DIGEST_RE.match(cleaned):
+        raise RuntimeError(
+            f"{context} did not include a valid sha256 digest header"
+        )
+    return cleaned
+
+
 def _normalize_cuda_versions(versions: list[str] | tuple[str, ...]) -> list[str]:
     """Validate and deduplicate a sequence of CUDA '<major>.<minor>' versions."""
     normalized: list[str] = []
     seen: set[str] = set()
+    seen_suffixes: dict[str, str] = {}
     for item in versions:
         if not isinstance(item, str):
             raise ValueError(f"CUDA version entry must be a string: {item!r}")
         major, minor = parse_cuda_minor(item)
         canonical = f"{major}.{minor}"
         if canonical not in seen:
+            suffix = f"cu{major}{minor}"
+            if suffix in seen_suffixes:
+                raise ValueError(
+                    f"CUDA versions {seen_suffixes[suffix]!r} and {canonical!r} "
+                    f"collide on tag suffix {suffix!r}"
+                )
             seen.add(canonical)
+            seen_suffixes[suffix] = canonical
             normalized.append(canonical)
     if not normalized:
         raise ValueError("At least one CUDA minor version must be specified")
@@ -323,11 +341,10 @@ def resolve_cuda_bases(
                 f"NGC CUDA tag {tag!r} is missing required platforms "
                 f"{list(required_platforms)}; available: {available}"
             )
-        digest = hdrs.get("docker-content-digest", "")
-        if not digest.startswith("sha256:"):
-            raise RuntimeError(
-                f"NGC manifest for {tag!r} did not include a sha256 digest header"
-            )
+        digest = _validate_digest(
+            hdrs.get("docker-content-digest", ""),
+            f"NGC manifest for {tag!r}",
+        )
         return [
             {
                 "cuda_minor": cuda_minor,
@@ -376,11 +393,10 @@ def resolve_cuda_bases(
                 continue
             if not _has_required_platforms(manifest, required_platforms):
                 continue
-            digest = hdrs.get("docker-content-digest", "")
-            if not digest.startswith("sha256:"):
-                raise RuntimeError(
-                    f"NGC manifest for {tag!r} did not include a sha256 digest header"
-                )
+            digest = _validate_digest(
+                hdrs.get("docker-content-digest", ""),
+                f"NGC manifest for {tag!r}",
+            )
             matched = {
                 "cuda_minor": cuda_minor,
                 "cuda_suffix": format_cuda_suffix(cuda_minor),
@@ -449,11 +465,10 @@ def resolve_latest_cuda_base(
                     f"{list(required_platforms)}; available: {available}"
                 )
             continue
-        digest = hdrs.get("docker-content-digest", "")
-        if not digest.startswith("sha256:"):
-            raise RuntimeError(
-                f"NGC manifest for {tag!r} did not include a sha256 digest header"
-            )
+        digest = _validate_digest(
+            hdrs.get("docker-content-digest", ""),
+            f"NGC manifest for {tag!r}",
+        )
         return {"tag": tag, "digest": digest}
 
     raise RuntimeError(
@@ -716,11 +731,10 @@ def resolve_k3s_digest(
             f"rancher/k3s:{tag} is missing required platforms "
             f"{list(required_platforms)}; available: {available}"
         )
-    digest = hdrs.get("docker-content-digest", "")
-    if not digest.startswith("sha256:"):
-        raise RuntimeError(
-            f"Docker Hub manifest for rancher/k3s:{tag} did not include a sha256 digest"
-        )
+    digest = _validate_digest(
+        hdrs.get("docker-content-digest", ""),
+        f"Docker Hub manifest for rancher/k3s:{tag}",
+    )
     return digest
 
 
@@ -887,7 +901,7 @@ def resolve_plan(
                 )
                 if existing_digest is not None:
                     skipped.append(primary_tag)
-                    if existing_digest.startswith("sha256:"):
+                    if SAFE_DIGEST_RE.match(existing_digest):
                         stale_aliases: list[str] = []
                         for alias in moving_alias_tags(candidate, cuda_base):
                             alias_digest = ghcr_tag_digest(

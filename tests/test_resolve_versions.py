@@ -758,6 +758,48 @@ class ResolveVersionsTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 rv.ghcr_tag_digest(make_http(bad, bad), "hoshiori-dev/k3d-gpu", "v1.37.4-k3s1")
 
+    def test_cuda_versions_rejects_suffix_collision(self) -> None:
+        self.assertEqual(rv.parse_cuda_versions_arg("13.2, 13.2"), ["13.2"])
+        with self.assertRaises(ValueError):
+            rv.parse_cuda_versions_arg("1.23,12.3")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "versions.json"
+            p.write_text(
+                json.dumps({"k3s": {"minor_count": 3}, "cuda": {"versions": ["1.23", "12.3"]}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                rv.load_versions_config(p)
+
+    def test_registry_digests_reject_malformed_sha256_headers(self) -> None:
+        for bad_digest in ("sha256:not-a-digest", "sha256:" + "A" * 64, "sha256:1234", ""):
+            def make_http(digest_value: str) -> rv.HttpRequestFn:
+                def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
+                    host, path = _parse_url(url)
+                    if host == "nvcr.io" and path == "/proxy_auth":
+                        return _json_response(200, {"token": "ngc-tok"})
+                    if host == "nvcr.io" and path == "/v2/nvidia/cuda/tags/list":
+                        return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
+                    if host == "nvcr.io" and path == "/v2/nvidia/cuda/manifests/13.5.1-base-ubuntu26.04":
+                        return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=digest_value)
+                    if host == "auth.docker.io" and path == "/token":
+                        return _json_response(200, {"token": "dh-tok"})
+                    if host == "registry-1.docker.io" and path.startswith("/v2/rancher/k3s/manifests/"):
+                        return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=digest_value)
+                    raise AssertionError(f"Unexpected request: {method} {url}")
+
+                return fake_http
+
+            fake_http = make_http(bad_digest)
+            with self.assertRaises(RuntimeError):
+                rv.resolve_cuda_bases(fake_http, cuda_versions=["13.5"])
+            with self.assertRaises(RuntimeError):
+                rv.resolve_cuda_bases(fake_http, override_tag="13.5.1-base-ubuntu26.04")
+            with self.assertRaises(RuntimeError):
+                rv.resolve_latest_cuda_base(fake_http)
+            with self.assertRaises(RuntimeError):
+                rv.resolve_k3s_digest(fake_http, "v1.37.4-k3s1")
+
 
 if __name__ == "__main__":
     unittest.main()
