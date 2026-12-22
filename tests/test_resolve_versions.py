@@ -230,6 +230,116 @@ class ResolveVersionsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rv.validate_tag(bad_tag)
 
+    def test_manifest_platforms_normalizes_arm64_v8(self) -> None:
+        cuda_digest = "sha256:" + "e" * 64
+        k3s_digest = "sha256:" + "f" * 64
+        variant_index = {
+            "schemaVersion": 2,
+            "manifests": [
+                {"platform": {"os": "linux", "architecture": "amd64"}},
+                {"platform": {"os": "linux", "architecture": "arm64", "variant": "v8"}},
+            ],
+        }
+
+        def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
+            if "nvcr.io/proxy_auth" in url:
+                return _json_response(200, {"token": "ngc-tok"})
+            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+                return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
+            if "nvcr.io/v2/nvidia/cuda/manifests/" in url:
+                return _json_response(200, variant_index, {"docker-content-digest": cuda_digest})
+            if "auth.docker.io/token" in url:
+                return _json_response(200, {"token": "dh-tok"})
+            if "registry-1.docker.io/v2/rancher/k3s/manifests/" in url:
+                return _json_response(200, variant_index, {"docker-content-digest": k3s_digest})
+            raise AssertionError(f"Unexpected request: {method} {url}")
+
+        cuda = rv.resolve_latest_cuda_base(fake_http)
+        self.assertEqual(cuda, {"tag": "13.5.1-base-ubuntu26.04", "digest": cuda_digest})
+        self.assertEqual(rv.resolve_k3s_digest(fake_http, "v1.37.4-k3s1"), k3s_digest)
+
+    def test_resolve_plan_retags_stale_moving_aliases_for_existing_release(self) -> None:
+        cuda_digest = "sha256:" + "1" * 64
+        exact_digest = "sha256:" + "2" * 64
+        old_digest = "sha256:" + "3" * 64
+
+        def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
+            if "nvcr.io/proxy_auth" in url:
+                return _json_response(200, {"token": "ngc-tok"})
+            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+                return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
+            if "nvcr.io/v2/nvidia/cuda/manifests/" in url:
+                return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_digest)
+            if "update.k3s.io" in url:
+                return _json_response(
+                    200,
+                    {
+                        "data": [
+                            {"id": "stable", "latest": "v1.37.4+k3s1"},
+                            {"id": "v1.37", "latest": "v1.37.4+k3s1"},
+                        ]
+                    },
+                )
+            if "ghcr.io/token" in url:
+                return _json_response(200, {"token": "ghcr-tok"})
+            if url.endswith("/manifests/v1.37.4-k3s1") or url.endswith("/manifests/v1.37"):
+                return 200, {"docker-content-digest": exact_digest}, b""
+            if url.endswith("/manifests/stable") or url.endswith("/manifests/latest"):
+                return 200, {"docker-content-digest": old_digest}, b""
+            raise AssertionError(f"Unexpected request: {method} {url}")
+
+        plan = rv.resolve_plan(fake_http, repo="hoshiori-dev/k3d-gpu", minor_count=1)
+        self.assertFalse(plan["has_builds"])
+        self.assertEqual(plan["builds"], [])
+        self.assertEqual(plan["skipped"], ["v1.37.4-k3s1"])
+        self.assertTrue(plan["has_retags"])
+        self.assertEqual(
+            plan["retags"],
+            [
+                {
+                    "k3s_tag": "v1.37.4-k3s1",
+                    "source": f"ghcr.io/hoshiori-dev/k3d-gpu@{exact_digest}",
+                    "digest": exact_digest,
+                    "tags": [
+                        "ghcr.io/hoshiori-dev/k3d-gpu:stable",
+                        "ghcr.io/hoshiori-dev/k3d-gpu:latest",
+                    ],
+                }
+            ],
+        )
+
+    def test_resolve_plan_skips_retags_when_aliases_already_match(self) -> None:
+        cuda_digest = "sha256:" + "1" * 64
+        exact_digest = "sha256:" + "2" * 64
+
+        def fake_http(method: str, url: str, headers=None) -> rv.HttpResponse:
+            if "nvcr.io/proxy_auth" in url:
+                return _json_response(200, {"token": "ngc-tok"})
+            if "nvcr.io/v2/nvidia/cuda/tags/list" in url:
+                return _json_response(200, {"tags": ["13.5.1-base-ubuntu26.04"]})
+            if "nvcr.io/v2/nvidia/cuda/manifests/" in url:
+                return _make_manifest([("linux", "amd64"), ("linux", "arm64")], digest=cuda_digest)
+            if "update.k3s.io" in url:
+                return _json_response(
+                    200,
+                    {
+                        "data": [
+                            {"id": "stable", "latest": "v1.37.4+k3s1"},
+                            {"id": "v1.37", "latest": "v1.37.4+k3s1"},
+                        ]
+                    },
+                )
+            if "ghcr.io/token" in url:
+                return _json_response(200, {"token": "ghcr-tok"})
+            if "ghcr.io/v2/hoshiori-dev/k3d-gpu/manifests/" in url:
+                return 200, {"docker-content-digest": exact_digest}, b""
+            raise AssertionError(f"Unexpected request: {method} {url}")
+
+        plan = rv.resolve_plan(fake_http, repo="hoshiori-dev/k3d-gpu", minor_count=1)
+        self.assertFalse(plan["has_builds"])
+        self.assertFalse(plan["has_retags"])
+        self.assertEqual(plan["retags"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

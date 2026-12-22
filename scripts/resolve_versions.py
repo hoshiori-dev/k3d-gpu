@@ -143,8 +143,18 @@ def read_device_plugin_version(manifest_path: Path = DEFAULT_MANIFEST_PATH) -> s
     return match.group(1) if match else "unknown"
 
 
+def _normalize_platform(os_name: str, arch: str, variant: str | None = None) -> str:
+    """Normalize OCI baseline platform variants (e.g. linux/arm64/v8 -> linux/arm64)."""
+    clean_variant = (variant or "").strip()
+    if (arch == "arm64" and clean_variant == "v8") or (arch == "amd64" and clean_variant == "v1"):
+        clean_variant = ""
+    if clean_variant:
+        return f"{os_name}/{arch}/{clean_variant}"
+    return f"{os_name}/{arch}"
+
+
 def _manifest_platforms(manifest_json: Mapping[str, Any]) -> set[str]:
-    """Extract concrete '<os>/<arch>' platforms from an OCI index or manifest list."""
+    """Extract normalized '<os>/<arch>' platforms from an OCI index or manifest list."""
     platforms: set[str] = set()
     for entry in manifest_json.get("manifests", []):
         plat = entry.get("platform") or {}
@@ -152,10 +162,7 @@ def _manifest_platforms(manifest_json: Mapping[str, Any]) -> set[str]:
         arch = plat.get("architecture")
         if not os_name or not arch or os_name == "unknown" or arch == "unknown":
             continue
-        if plat.get("variant"):
-            platforms.add(f"{os_name}/{arch}/{plat['variant']}")
-        else:
-            platforms.add(f"{os_name}/{arch}")
+        platforms.add(_normalize_platform(os_name, arch, plat.get("variant")))
     return platforms
 
 
@@ -164,7 +171,14 @@ def _has_required_platforms(
     required_platforms: tuple[str, ...],
 ) -> bool:
     available = _manifest_platforms(manifest_json)
-    return all(req in available for req in required_platforms)
+    normalized_required = []
+    for req in required_platforms:
+        parts = req.split("/")
+        if len(parts) == 3:
+            normalized_required.append(_normalize_platform(parts[0], parts[1], parts[2]))
+        else:
+            normalized_required.append(req)
+    return all(req in available for req in normalized_required)
 
 
 def resolve_latest_cuda_base(
@@ -319,14 +333,14 @@ def discover_k3s_candidates(
     return candidates
 
 
-def ghcr_tag_exists(
+def ghcr_tag_digest(
     http_request: HttpRequestFn,
     repo: str,
     tag: str,
     ghcr_user: str | None = None,
     ghcr_token: str | None = None,
-) -> bool:
-    """Return True if ghcr.io/<repo>:<tag> already exists, False if missing."""
+) -> str | None:
+    """Return the manifest digest for ghcr.io/<repo>:<tag>, or None if missing."""
     validated_repo = validate_repo(repo)
     validated_tag = validate_tag(tag)
 
@@ -345,7 +359,7 @@ def ghcr_tag_exists(
         raise RuntimeError("GHCR authentication failed (HTTP 401)")
     if status == 403 and not ghcr_token:
         # GHCR returns 403 on anonymous token requests for packages not yet created.
-        return False
+        return None
     if status != 200:
         raise RuntimeError(f"Failed to acquire GHCR pull token (HTTP {status})")
 
@@ -362,17 +376,17 @@ def ghcr_tag_exists(
         "Authorization": f"Bearer {bearer}",
         "Accept": MANIFEST_ACCEPT,
     }
-    status, _, _ = http_request("HEAD", manifest_url, manifest_headers)
+    status, hdrs, _ = http_request("HEAD", manifest_url, manifest_headers)
     if status == 200:
-        return True
+        return hdrs.get("docker-content-digest", "")
     if status == 404:
-        return False
+        return None
     if status == 403:
-        get_status, _, get_body = http_request("GET", manifest_url, manifest_headers)
+        get_status, get_hdrs, get_body = http_request("GET", manifest_url, manifest_headers)
         if get_status == 200:
-            return True
+            return get_hdrs.get("docker-content-digest", "")
         if get_status == 404:
-            return False
+            return None
         try:
             err_data = json.loads(get_body.decode("utf-8"))
             codes = {
@@ -383,7 +397,7 @@ def ghcr_tag_exists(
         except (ValueError, UnicodeDecodeError):
             codes = set()
         if codes & {"NAME_UNKNOWN", "MANIFEST_UNKNOWN", "DENIED"}:
-            return False
+            return None
         raise RuntimeError(
             f"GHCR manifest check for {validated_repo}:{validated_tag} "
             f"returned HTTP {get_status}"
@@ -391,6 +405,26 @@ def ghcr_tag_exists(
     raise RuntimeError(
         f"GHCR manifest check for {validated_repo}:{validated_tag} "
         f"returned HTTP {status}"
+    )
+
+
+def ghcr_tag_exists(
+    http_request: HttpRequestFn,
+    repo: str,
+    tag: str,
+    ghcr_user: str | None = None,
+    ghcr_token: str | None = None,
+) -> bool:
+    """Return True if ghcr.io/<repo>:<tag> already exists, False if missing."""
+    return (
+        ghcr_tag_digest(
+            http_request,
+            repo,
+            tag,
+            ghcr_user=ghcr_user,
+            ghcr_token=ghcr_token,
+        )
+        is not None
     )
 
 
@@ -434,17 +468,25 @@ def resolve_k3s_digest(
     return digest
 
 
+def moving_alias_tags(candidate: Mapping[str, Any]) -> list[str]:
+    """Return bare moving alias tag names for a candidate (excluding its exact tag)."""
+    aliases: list[str] = []
+    minor_channel = str(candidate.get("minor_channel") or "").strip()
+    if candidate.get("is_channel_latest") and minor_channel:
+        aliases.append(minor_channel)
+    if candidate.get("is_stable"):
+        aliases.extend(["stable", "latest"])
+    exact = str(candidate.get("oci_tag") or "").strip()
+    return [tag for tag in dict.fromkeys(aliases) if tag != exact]
+
+
 def build_ghcr_tags(repo: str, candidate: Mapping[str, Any]) -> list[str]:
     """Build the ordered, deduplicated list of GHCR image tags for a candidate."""
     validated_repo = validate_repo(repo)
     prefix = f"ghcr.io/{validated_repo}"
     tags: list[str] = [f"{prefix}:{candidate['oci_tag']}"]
-    minor_channel = str(candidate.get("minor_channel") or "").strip()
-    if candidate.get("is_channel_latest") and minor_channel:
-        tags.append(f"{prefix}:{minor_channel}")
-    if candidate.get("is_stable"):
-        tags.append(f"{prefix}:stable")
-        tags.append(f"{prefix}:latest")
+    for alias in moving_alias_tags(candidate):
+        tags.append(f"{prefix}:{alias}")
     return list(dict.fromkeys(tags))
 
 
@@ -479,20 +521,42 @@ def resolve_plan(
         candidates = [stable_candidates[0]] if stable_candidates else [candidates[0]]
 
     builds: list[dict[str, Any]] = []
+    retags: list[dict[str, Any]] = []
     skipped: list[str] = []
 
     for candidate in candidates:
         oci_tag = candidate["oci_tag"]
         if not smoke and not force_rebuild:
-            exists = ghcr_tag_exists(
+            existing_digest = ghcr_tag_digest(
                 http_request,
                 validated_repo,
                 oci_tag,
                 ghcr_user=ghcr_user,
                 ghcr_token=ghcr_token,
             )
-            if exists:
+            if existing_digest is not None:
                 skipped.append(oci_tag)
+                if existing_digest.startswith("sha256:"):
+                    stale_aliases: list[str] = []
+                    for alias in moving_alias_tags(candidate):
+                        alias_digest = ghcr_tag_digest(
+                            http_request,
+                            validated_repo,
+                            alias,
+                            ghcr_user=ghcr_user,
+                            ghcr_token=ghcr_token,
+                        )
+                        if alias_digest != existing_digest:
+                            stale_aliases.append(f"ghcr.io/{validated_repo}:{alias}")
+                    if stale_aliases:
+                        retags.append(
+                            {
+                                "k3s_tag": oci_tag,
+                                "source": f"ghcr.io/{validated_repo}@{existing_digest}",
+                                "digest": existing_digest,
+                                "tags": stale_aliases,
+                            }
+                        )
                 continue
 
         k3s_digest = resolve_k3s_digest(
@@ -519,6 +583,8 @@ def resolve_plan(
         "device_plugin_version": read_device_plugin_version(manifest_path),
         "has_builds": len(builds) > 0,
         "builds": builds,
+        "has_retags": len(retags) > 0,
+        "retags": retags,
         "skipped": skipped,
     }
 
@@ -530,6 +596,8 @@ def _write_github_output(path: str, plan: Mapping[str, Any]) -> None:
         f"device_plugin_version={plan['device_plugin_version']}",
         f"has_builds={'true' if plan['has_builds'] else 'false'}",
         f"builds={json.dumps(plan['builds'], separators=(',', ':'))}",
+        f"has_retags={'true' if plan['has_retags'] else 'false'}",
+        f"retags={json.dumps(plan['retags'], separators=(',', ':'))}",
     ]
     with open(path, "a", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
@@ -542,6 +610,7 @@ def _write_step_summary(path: str, plan: Mapping[str, Any]) -> None:
         f"- **CUDA base image**: `nvcr.io/nvidia/cuda:{plan['cuda_tag']}@{plan['cuda_digest']}`",
         f"- **NVIDIA device plugin**: `{plan['device_plugin_version']}`",
         f"- **Builds queued**: `{len(plan['builds'])}`",
+        f"- **Alias retags queued**: `{len(plan['retags'])}`",
         f"- **Skipped (already on GHCR)**: `{len(plan['skipped'])}`",
         "",
     ]
@@ -556,6 +625,19 @@ def _write_step_summary(path: str, plan: Mapping[str, Any]) -> None:
             tags_str = ", ".join(f"`{t}`" for t in item["tags"])
             lines.append(
                 f"| `{item['k3s_tag']}` | {tags_str} | `{item['k3s_digest'][:19]}...` |"
+            )
+        lines.append("")
+    if plan["retags"]:
+        lines.extend(
+            [
+                "| K3s Tag | Aliases to Retag | Existing Digest |",
+                "| --- | --- | --- |",
+            ]
+        )
+        for item in plan["retags"]:
+            tags_str = ", ".join(f"`{t}`" for t in item["tags"])
+            lines.append(
+                f"| `{item['k3s_tag']}` | {tags_str} | `{item['digest'][:19]}...` |"
             )
         lines.append("")
     if plan["skipped"]:

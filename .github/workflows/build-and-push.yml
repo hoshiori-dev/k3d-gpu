@@ -40,6 +40,8 @@ jobs:
       device_plugin_version: ${{ steps.resolve.outputs.device_plugin_version }}
       has_builds: ${{ steps.resolve.outputs.has_builds }}
       builds: ${{ steps.resolve.outputs.builds }}
+      has_retags: ${{ steps.resolve.outputs.has_retags }}
+      retags: ${{ steps.resolve.outputs.retags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,7 +76,7 @@ jobs:
 
   build-and-push:
     needs: plan
-    if: needs.plan.outputs.has_builds == 'true' && github.ref == 'refs/heads/main'
+    if: (needs.plan.outputs.has_builds == 'true' || needs.plan.outputs.has_retags == 'true') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -88,6 +90,7 @@ jobs:
           persist-credentials: false
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: needs.plan.outputs.has_builds == 'true'
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -106,6 +109,7 @@ jobs:
           CUDA_DIGEST: ${{ needs.plan.outputs.cuda_digest }}
           DEVICE_PLUGIN_VERSION: ${{ needs.plan.outputs.device_plugin_version }}
           BUILDS_JSON: ${{ needs.plan.outputs.builds }}
+          RETAGS_JSON: ${{ needs.plan.outputs.retags }}
         run: |
           set -euo pipefail
           repo_lower="${REPO,,}"
@@ -159,6 +163,19 @@ jobs:
             hex_digest="${BASH_REMATCH[1]}"
             subjects+="${hex_digest}  ghcr.io/${repo_lower}"$'\n'
           done < <(jq -c '.[]' <<< "${BUILDS_JSON}")
+
+          while IFS= read -r retag_item; do
+            source_ref="$(jq -r '.source' <<< "${retag_item}")"
+            k3s_tag="$(jq -r '.k3s_tag' <<< "${retag_item}")"
+            tag_args=()
+            while IFS= read -r tag; do
+              tag_args+=(-t "${tag}")
+            done < <(jq -r '.tags[]' <<< "${retag_item}")
+
+            echo "::group::Retag ${k3s_tag}"
+            docker buildx imagetools create "${tag_args[@]}" "${source_ref}"
+            echo "::endgroup::"
+          done < <(jq -c '.[]' <<< "${RETAGS_JSON}")
 
           {
             echo "subjects<<END_OF_SUBJECTS"
