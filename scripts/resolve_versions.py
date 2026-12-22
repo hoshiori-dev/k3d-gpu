@@ -22,6 +22,8 @@ from typing import Any, Callable, Mapping
 REQUIRED_PLATFORMS = ("linux/amd64", "linux/arm64")
 
 CUDA_BASE_TAG_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)-base-ubuntu(\d+)\.(\d+)$")
+CUDA_MINOR_RE = re.compile(r"^(\d+)\.(\d+)$")
+CUDA_TAG_MAJOR_MINOR_RE = re.compile(r"^(\d+)\.(\d+)\.")
 SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SAFE_REPO_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99}$")
 SAFE_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -29,6 +31,10 @@ K3S_MINOR_CHANNEL_RE = re.compile(r"^v(\d+)\.(\d+)$")
 K3S_PRERELEASE_RE = re.compile(r"-(alpha|beta|rc)", re.IGNORECASE)
 K3S_VERSION_MINOR_RE = re.compile(r"^(v\d+\.\d+)\.\d+-k3s\d+$")
 DEVICE_PLUGIN_IMAGE_RE = re.compile(r"nvcr\.io/nvidia/k8s-device-plugin:([A-Za-z0-9._-]+)")
+
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "versions.json"
+DEFAULT_CUDA_VERSIONS: tuple[str, ...] = ("13.2", "13.4", "13.5")
+DEFAULT_K3S_MINOR_COUNT = 3
 
 MANIFEST_ACCEPT = ", ".join(
     [
@@ -94,6 +100,117 @@ def parse_cuda_base_tag(tag: str) -> tuple[int, int, int, int, int] | None:
     if not match:
         return None
     return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+
+
+def parse_cuda_minor(version: str) -> tuple[int, int]:
+    """Parse a CUDA '<major>.<minor>' string into a numeric tuple."""
+    cleaned = version.strip()
+    match = CUDA_MINOR_RE.match(cleaned)
+    if not match:
+        raise ValueError(f"Invalid CUDA minor version (expected M.m): {version!r}")
+    return int(match.group(1)), int(match.group(2))
+
+
+def format_cuda_suffix(cuda_minor: str) -> str:
+    """Format a CUDA '<major>.<minor>' version into its tag suffix (e.g. '13.2' -> 'cu132')."""
+    major, minor = parse_cuda_minor(cuda_minor)
+    return f"cu{major}{minor}"
+
+
+def _validate_digest(digest: str, context: str) -> str:
+    """Validate an OCI manifest digest header against the full 64-hex sha256 format."""
+    cleaned = digest.strip()
+    if not SAFE_DIGEST_RE.match(cleaned):
+        raise RuntimeError(
+            f"{context} did not include a valid sha256 digest header"
+        )
+    return cleaned
+
+
+def _normalize_cuda_versions(versions: list[str] | tuple[str, ...]) -> list[str]:
+    """Validate and deduplicate a sequence of CUDA '<major>.<minor>' versions."""
+    normalized: list[str] = []
+    seen: set[str] = set()
+    seen_suffixes: dict[str, str] = {}
+    for item in versions:
+        if not isinstance(item, str):
+            raise ValueError(f"CUDA version entry must be a string: {item!r}")
+        major, minor = parse_cuda_minor(item)
+        canonical = f"{major}.{minor}"
+        if canonical not in seen:
+            suffix = f"cu{major}{minor}"
+            if suffix in seen_suffixes:
+                raise ValueError(
+                    f"CUDA versions {seen_suffixes[suffix]!r} and {canonical!r} "
+                    f"collide on tag suffix {suffix!r}"
+                )
+            seen.add(canonical)
+            seen_suffixes[suffix] = canonical
+            normalized.append(canonical)
+    if not normalized:
+        raise ValueError("At least one CUDA minor version must be specified")
+    return normalized
+
+
+def parse_cuda_versions_arg(raw: str) -> list[str]:
+    """Parse a comma-separated list of CUDA '<major>.<minor>' versions."""
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if not parts:
+        raise ValueError(f"Empty CUDA versions list: {raw!r}")
+    return _normalize_cuda_versions(parts)
+
+
+def resolve_default_cuda(
+    cuda_versions: list[str],
+    default_cuda: str | None = None,
+) -> str:
+    """Resolve the default CUDA minor version from the supported list."""
+    normalized = _normalize_cuda_versions(cuda_versions)
+    if default_cuda is not None and default_cuda.strip():
+        major, minor = parse_cuda_minor(default_cuda)
+        canonical = f"{major}.{minor}"
+        if canonical not in normalized:
+            raise ValueError(
+                f"Default CUDA version {canonical!r} is not in supported versions {normalized}"
+            )
+        return canonical
+    return max(normalized, key=parse_cuda_minor)
+
+
+def load_versions_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
+    """Load and validate default matrix configuration from versions.json."""
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Config root must be a JSON object: {config_path}")
+
+    k3s_cfg = raw.get("k3s")
+    if not isinstance(k3s_cfg, dict):
+        raise ValueError(f"Config missing 'k3s' object: {config_path}")
+    minor_count = k3s_cfg.get("minor_count")
+    if isinstance(minor_count, bool) or not isinstance(minor_count, int) or minor_count < 1:
+        raise ValueError(f"Config 'k3s.minor_count' must be an integer >= 1: {minor_count!r}")
+
+    cuda_cfg = raw.get("cuda")
+    if not isinstance(cuda_cfg, dict):
+        raise ValueError(f"Config missing 'cuda' object: {config_path}")
+    versions_raw = cuda_cfg.get("versions")
+    if not isinstance(versions_raw, list):
+        raise ValueError(f"Config 'cuda.versions' must be a list: {versions_raw!r}")
+    cuda_versions = _normalize_cuda_versions(versions_raw)
+
+    default_raw = cuda_cfg.get("default")
+    if default_raw is None:
+        default_cuda = resolve_default_cuda(cuda_versions, None)
+    elif isinstance(default_raw, str):
+        default_cuda = resolve_default_cuda(cuda_versions, default_raw)
+    else:
+        raise ValueError(f"Config 'cuda.default' must be a string or null: {default_raw!r}")
+
+    return {
+        "minor_count": minor_count,
+        "cuda_versions": cuda_versions,
+        "default_cuda": default_cuda,
+    }
 
 
 def sort_cuda_base_tags(tags: list[str]) -> list[str]:
@@ -182,6 +299,122 @@ def _has_required_platforms(
     return all(req in available for req in normalized_required)
 
 
+def resolve_cuda_bases(
+    http_request: HttpRequestFn,
+    *,
+    cuda_versions: list[str] | tuple[str, ...] = DEFAULT_CUDA_VERSIONS,
+    default_cuda: str | None = None,
+    override_tag: str | None = None,
+    required_platforms: tuple[str, ...] = REQUIRED_PLATFORMS,
+) -> list[dict[str, Any]]:
+    """Resolve the newest multi-arch NGC nvidia/cuda base tag for each requested minor."""
+    status, _, token_data = _get_json(
+        http_request,
+        "https://nvcr.io/proxy_auth?scope=repository:nvidia/cuda:pull",
+    )
+    if status != 200 or not isinstance(token_data, dict) or not token_data.get("token"):
+        raise RuntimeError(f"Failed to acquire NGC pull token (HTTP {status})")
+
+    auth_headers = {
+        "Authorization": f"Bearer {token_data['token']}",
+        "Accept": MULTIARCH_ACCEPT,
+    }
+
+    if override_tag and override_tag.strip():
+        tag = validate_tag(override_tag, label="cuda tag")
+        mm_match = CUDA_TAG_MAJOR_MINOR_RE.match(tag)
+        if not mm_match:
+            raise ValueError(
+                f"Cannot extract CUDA major.minor version from override tag: {override_tag!r}"
+            )
+        cuda_minor = f"{int(mm_match.group(1))}.{int(mm_match.group(2))}"
+        status, hdrs, manifest = _get_json(
+            http_request,
+            f"https://nvcr.io/v2/nvidia/cuda/manifests/{urllib.parse.quote(tag, safe='')}",
+            headers=auth_headers,
+        )
+        if status != 200 or not isinstance(manifest, dict):
+            raise RuntimeError(f"NGC CUDA tag {tag!r} not found (HTTP {status})")
+        if not _has_required_platforms(manifest, required_platforms):
+            available = sorted(_manifest_platforms(manifest))
+            raise RuntimeError(
+                f"NGC CUDA tag {tag!r} is missing required platforms "
+                f"{list(required_platforms)}; available: {available}"
+            )
+        digest = _validate_digest(
+            hdrs.get("docker-content-digest", ""),
+            f"NGC manifest for {tag!r}",
+        )
+        return [
+            {
+                "cuda_minor": cuda_minor,
+                "cuda_suffix": format_cuda_suffix(cuda_minor),
+                "tag": tag,
+                "digest": digest,
+                "is_default": True,
+            }
+        ]
+
+    versions_list = _normalize_cuda_versions(list(cuda_versions))
+    chosen_default = resolve_default_cuda(versions_list, default_cuda)
+
+    status, _, tags_data = _get_json(
+        http_request,
+        "https://nvcr.io/v2/nvidia/cuda/tags/list",
+        headers={"Authorization": f"Bearer {token_data['token']}"},
+    )
+    if status != 200 or not isinstance(tags_data, dict):
+        raise RuntimeError(f"Failed to list NGC nvidia/cuda tags (HTTP {status})")
+
+    sorted_tags = sort_cuda_base_tags(tags_data.get("tags") or [])
+    by_minor: dict[str, list[str]] = {}
+    for tag in sorted_tags:
+        parsed = parse_cuda_base_tag(tag)
+        if parsed is None:
+            continue
+        minor_key = f"{parsed[0]}.{parsed[1]}"
+        by_minor.setdefault(minor_key, []).append(tag)
+
+    resolved: list[dict[str, Any]] = []
+    for cuda_minor in versions_list:
+        candidate_tags = by_minor.get(cuda_minor) or []
+        if not candidate_tags:
+            raise RuntimeError(
+                f"No matching NGC nvidia/cuda base Ubuntu tags found for CUDA {cuda_minor}"
+            )
+        matched: dict[str, Any] | None = None
+        for tag in candidate_tags:
+            status, hdrs, manifest = _get_json(
+                http_request,
+                f"https://nvcr.io/v2/nvidia/cuda/manifests/{urllib.parse.quote(tag, safe='')}",
+                headers=auth_headers,
+            )
+            if status != 200 or not isinstance(manifest, dict):
+                continue
+            if not _has_required_platforms(manifest, required_platforms):
+                continue
+            digest = _validate_digest(
+                hdrs.get("docker-content-digest", ""),
+                f"NGC manifest for {tag!r}",
+            )
+            matched = {
+                "cuda_minor": cuda_minor,
+                "cuda_suffix": format_cuda_suffix(cuda_minor),
+                "tag": tag,
+                "digest": digest,
+                "is_default": cuda_minor == chosen_default,
+            }
+            break
+        if matched is None:
+            raise RuntimeError(
+                f"No NGC nvidia/cuda base tag for CUDA {cuda_minor} satisfies "
+                f"platforms {list(required_platforms)}"
+            )
+        resolved.append(matched)
+
+    return resolved
+
+
 def resolve_latest_cuda_base(
     http_request: HttpRequestFn,
     required_platforms: tuple[str, ...] = REQUIRED_PLATFORMS,
@@ -232,11 +465,10 @@ def resolve_latest_cuda_base(
                     f"{list(required_platforms)}; available: {available}"
                 )
             continue
-        digest = hdrs.get("docker-content-digest", "")
-        if not digest.startswith("sha256:"):
-            raise RuntimeError(
-                f"NGC manifest for {tag!r} did not include a sha256 digest header"
-            )
+        digest = _validate_digest(
+            hdrs.get("docker-content-digest", ""),
+            f"NGC manifest for {tag!r}",
+        )
         return {"tag": tag, "digest": digest}
 
     raise RuntimeError(
@@ -336,17 +568,13 @@ def discover_k3s_candidates(
     return candidates
 
 
-def ghcr_tag_digest(
+def _acquire_ghcr_token(
     http_request: HttpRequestFn,
-    repo: str,
-    tag: str,
+    validated_repo: str,
     ghcr_user: str | None = None,
     ghcr_token: str | None = None,
 ) -> str | None:
-    """Return the manifest digest for ghcr.io/<repo>:<tag>, or None if missing."""
-    validated_repo = validate_repo(repo)
-    validated_tag = validate_tag(tag)
-
+    """Acquire a GHCR pull Bearer token, returning None on anonymous 403 for new packages."""
     token_url = (
         f"https://ghcr.io/token?service=ghcr.io"
         f"&scope=repository:{urllib.parse.quote(validated_repo, safe='/')}:pull"
@@ -370,6 +598,31 @@ def ghcr_tag_digest(
     bearer = token_data.get("token")
     if not bearer:
         raise RuntimeError("GHCR token response did not contain a token")
+    return str(bearer)
+
+
+def ghcr_tag_digest(
+    http_request: HttpRequestFn,
+    repo: str,
+    tag: str,
+    ghcr_user: str | None = None,
+    ghcr_token: str | None = None,
+    bearer_token: str | None = None,
+) -> str | None:
+    """Return the manifest digest for ghcr.io/<repo>:<tag>, or None if missing."""
+    validated_repo = validate_repo(repo)
+    validated_tag = validate_tag(tag)
+
+    bearer = bearer_token
+    if bearer is None:
+        bearer = _acquire_ghcr_token(
+            http_request,
+            validated_repo,
+            ghcr_user=ghcr_user,
+            ghcr_token=ghcr_token,
+        )
+        if bearer is None:
+            return None
 
     manifest_url = (
         f"https://ghcr.io/v2/{validated_repo}/manifests/"
@@ -478,32 +731,69 @@ def resolve_k3s_digest(
             f"rancher/k3s:{tag} is missing required platforms "
             f"{list(required_platforms)}; available: {available}"
         )
-    digest = hdrs.get("docker-content-digest", "")
-    if not digest.startswith("sha256:"):
-        raise RuntimeError(
-            f"Docker Hub manifest for rancher/k3s:{tag} did not include a sha256 digest"
-        )
+    digest = _validate_digest(
+        hdrs.get("docker-content-digest", ""),
+        f"Docker Hub manifest for rancher/k3s:{tag}",
+    )
     return digest
 
 
-def moving_alias_tags(candidate: Mapping[str, Any]) -> list[str]:
-    """Return bare moving alias tag names for a candidate (excluding its exact tag)."""
+def matrix_primary_tag(k3s_oci_tag: str, cuda_suffix: str) -> str:
+    """Build the canonical matrix primary tag '<k3s_oci_tag>-<cuda_suffix>'."""
+    clean_k3s = validate_tag(k3s_oci_tag, label="k3s tag")
+    clean_suffix = validate_tag(cuda_suffix, label="cuda suffix")
+    return validate_tag(f"{clean_k3s}-{clean_suffix}", label="matrix primary tag")
+
+
+def moving_alias_tags(
+    candidate: Mapping[str, Any],
+    cuda_base: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Return bare alias tag names for a candidate (excluding its primary tag)."""
     aliases: list[str] = []
     minor_channel = str(candidate.get("minor_channel") or "").strip()
-    if candidate.get("is_channel_latest") and minor_channel:
-        aliases.append(minor_channel)
-    if candidate.get("is_stable"):
-        aliases.extend(["stable", "latest"])
     exact = str(candidate.get("oci_tag") or "").strip()
-    return [tag for tag in dict.fromkeys(aliases) if tag != exact]
+
+    if cuda_base is None:
+        if candidate.get("is_channel_latest") and minor_channel:
+            aliases.append(minor_channel)
+        if candidate.get("is_stable"):
+            aliases.extend(["stable", "latest"])
+        return [tag for tag in dict.fromkeys(aliases) if tag != exact]
+
+    cu_suffix = str(cuda_base["cuda_suffix"]).strip()
+    is_default_cuda = bool(cuda_base.get("is_default"))
+    primary = matrix_primary_tag(exact, cu_suffix)
+
+    if candidate.get("is_channel_latest") and minor_channel:
+        aliases.append(f"{minor_channel}-{cu_suffix}")
+    if candidate.get("is_stable"):
+        aliases.extend([f"stable-{cu_suffix}", f"latest-{cu_suffix}"])
+
+    if is_default_cuda:
+        aliases.append(exact)
+        if candidate.get("is_channel_latest") and minor_channel:
+            aliases.append(minor_channel)
+        if candidate.get("is_stable"):
+            aliases.extend(["stable", "latest"])
+
+    return [tag for tag in dict.fromkeys(aliases) if tag != primary]
 
 
-def build_ghcr_tags(repo: str, candidate: Mapping[str, Any]) -> list[str]:
+def build_ghcr_tags(
+    repo: str,
+    candidate: Mapping[str, Any],
+    cuda_base: Mapping[str, Any] | None = None,
+) -> list[str]:
     """Build the ordered, deduplicated list of GHCR image tags for a candidate."""
     validated_repo = validate_repo(repo)
     prefix = f"ghcr.io/{validated_repo}"
-    tags: list[str] = [f"{prefix}:{candidate['oci_tag']}"]
-    for alias in moving_alias_tags(candidate):
+    if cuda_base is None:
+        primary = str(candidate["oci_tag"])
+    else:
+        primary = matrix_primary_tag(str(candidate["oci_tag"]), str(cuda_base["cuda_suffix"]))
+    tags: list[str] = [f"{prefix}:{primary}"]
+    for alias in moving_alias_tags(candidate, cuda_base):
         tags.append(f"{prefix}:{alias}")
     return list(dict.fromkeys(tags))
 
@@ -512,92 +802,163 @@ def resolve_plan(
     http_request: HttpRequestFn,
     *,
     repo: str,
-    minor_count: int = 3,
+    minor_count: int | None = None,
+    cuda_versions: list[str] | tuple[str, ...] | None = None,
+    default_cuda: str | None = None,
     k3s_tag_override: str | None = None,
     cuda_tag_override: str | None = None,
     force_rebuild: bool = False,
     smoke: bool = False,
+    config_path: Path | None = DEFAULT_CONFIG_PATH,
     ghcr_user: str | None = None,
     ghcr_token: str | None = None,
     required_platforms: tuple[str, ...] = REQUIRED_PLATFORMS,
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
 ) -> dict[str, Any]:
-    """Resolve CUDA base image and K3s build plan."""
+    """Resolve CUDA base images and K3s × CUDA matrix build plan."""
     validated_repo = validate_repo(repo)
-    cuda_base = resolve_latest_cuda_base(
-        http_request,
-        required_platforms=required_platforms,
-        override_tag=cuda_tag_override,
+
+    config: dict[str, Any] | None = None
+    if config_path is not None:
+        config = load_versions_config(config_path)
+
+    effective_minor_count = (
+        minor_count
+        if minor_count is not None
+        else (config["minor_count"] if config is not None else DEFAULT_K3S_MINOR_COUNT)
     )
+    if effective_minor_count < 1:
+        raise ValueError("minor_count must be >= 1")
+
+    if cuda_versions is not None:
+        effective_cuda_versions = _normalize_cuda_versions(cuda_versions)
+        requested_default = default_cuda
+    elif config is not None:
+        effective_cuda_versions = list(config["cuda_versions"])
+        requested_default = default_cuda if (default_cuda and default_cuda.strip()) else config["default_cuda"]
+    else:
+        effective_cuda_versions = list(DEFAULT_CUDA_VERSIONS)
+        requested_default = default_cuda
+
+    effective_default_cuda = resolve_default_cuda(effective_cuda_versions, requested_default)
+
+    if smoke and not (cuda_tag_override and cuda_tag_override.strip()):
+        target_cuda_versions = [effective_default_cuda]
+    else:
+        target_cuda_versions = effective_cuda_versions
+
+    cuda_bases = resolve_cuda_bases(
+        http_request,
+        cuda_versions=target_cuda_versions,
+        default_cuda=effective_default_cuda,
+        override_tag=cuda_tag_override,
+        required_platforms=required_platforms,
+    )
+    default_base = next((b for b in cuda_bases if b.get("is_default")), cuda_bases[0])
+
     candidates = discover_k3s_candidates(
         http_request,
-        minor_count=minor_count,
+        minor_count=effective_minor_count,
         override_k3s_tag=k3s_tag_override,
     )
     if smoke:
         stable_candidates = [c for c in candidates if c.get("is_stable")]
         candidates = [stable_candidates[0]] if stable_candidates else [candidates[0]]
 
+    check_ghcr = not smoke and not force_rebuild
+    ghcr_bearer: str | None = None
+    ghcr_available = False
+    if check_ghcr:
+        ghcr_bearer = _acquire_ghcr_token(
+            http_request,
+            validated_repo,
+            ghcr_user=ghcr_user,
+            ghcr_token=ghcr_token,
+        )
+        ghcr_available = ghcr_bearer is not None
+
+    k3s_digest_cache: dict[str, str] = {}
     builds: list[dict[str, Any]] = []
     retags: list[dict[str, Any]] = []
     skipped: list[str] = []
 
     for candidate in candidates:
         oci_tag = candidate["oci_tag"]
-        if not smoke and not force_rebuild:
-            existing_digest = ghcr_tag_digest(
-                http_request,
-                validated_repo,
-                oci_tag,
-                ghcr_user=ghcr_user,
-                ghcr_token=ghcr_token,
-            )
-            if existing_digest is not None:
-                skipped.append(oci_tag)
-                if existing_digest.startswith("sha256:"):
-                    stale_aliases: list[str] = []
-                    for alias in moving_alias_tags(candidate):
-                        alias_digest = ghcr_tag_digest(
-                            http_request,
-                            validated_repo,
-                            alias,
-                            ghcr_user=ghcr_user,
-                            ghcr_token=ghcr_token,
-                        )
-                        if alias_digest != existing_digest:
-                            stale_aliases.append(f"ghcr.io/{validated_repo}:{alias}")
-                    if stale_aliases:
-                        retags.append(
-                            {
-                                "k3s_tag": oci_tag,
-                                "source": f"ghcr.io/{validated_repo}@{existing_digest}",
-                                "digest": existing_digest,
-                                "tags": stale_aliases,
-                            }
-                        )
-                continue
+        for cuda_base in cuda_bases:
+            primary_tag = matrix_primary_tag(oci_tag, str(cuda_base["cuda_suffix"]))
+            if check_ghcr:
+                existing_digest = (
+                    ghcr_tag_digest(
+                        http_request,
+                        validated_repo,
+                        primary_tag,
+                        ghcr_user=ghcr_user,
+                        ghcr_token=ghcr_token,
+                        bearer_token=ghcr_bearer,
+                    )
+                    if ghcr_available
+                    else None
+                )
+                if existing_digest is not None:
+                    skipped.append(primary_tag)
+                    if SAFE_DIGEST_RE.match(existing_digest):
+                        stale_aliases: list[str] = []
+                        for alias in moving_alias_tags(candidate, cuda_base):
+                            alias_digest = ghcr_tag_digest(
+                                http_request,
+                                validated_repo,
+                                alias,
+                                ghcr_user=ghcr_user,
+                                ghcr_token=ghcr_token,
+                                bearer_token=ghcr_bearer,
+                            )
+                            if alias_digest != existing_digest:
+                                stale_aliases.append(f"ghcr.io/{validated_repo}:{alias}")
+                        if stale_aliases:
+                            retags.append(
+                                {
+                                    "id": primary_tag,
+                                    "k3s_tag": oci_tag,
+                                    "cuda_minor": cuda_base["cuda_minor"],
+                                    "cuda_suffix": cuda_base["cuda_suffix"],
+                                    "source": f"ghcr.io/{validated_repo}@{existing_digest}",
+                                    "digest": existing_digest,
+                                    "tags": stale_aliases,
+                                }
+                            )
+                    continue
 
-        k3s_digest = resolve_k3s_digest(
-            http_request,
-            oci_tag,
-            required_platforms=required_platforms,
-        )
-        builds.append(
-            {
-                "release": candidate["release"],
-                "k3s_tag": oci_tag,
-                "k3s_digest": k3s_digest,
-                "minor_channel": candidate["minor_channel"],
-                "is_stable": bool(candidate["is_stable"]),
-                "is_channel_latest": bool(candidate["is_channel_latest"]),
-                "tags": build_ghcr_tags(validated_repo, candidate),
-            }
-        )
+            if oci_tag not in k3s_digest_cache:
+                k3s_digest_cache[oci_tag] = resolve_k3s_digest(
+                    http_request,
+                    oci_tag,
+                    required_platforms=required_platforms,
+                )
+            k3s_digest = k3s_digest_cache[oci_tag]
+            builds.append(
+                {
+                    "id": primary_tag,
+                    "release": candidate["release"],
+                    "k3s_tag": oci_tag,
+                    "k3s_digest": k3s_digest,
+                    "minor_channel": candidate["minor_channel"],
+                    "is_stable": bool(candidate["is_stable"]),
+                    "is_channel_latest": bool(candidate["is_channel_latest"]),
+                    "cuda_minor": cuda_base["cuda_minor"],
+                    "cuda_suffix": cuda_base["cuda_suffix"],
+                    "cuda_tag": cuda_base["tag"],
+                    "cuda_digest": cuda_base["digest"],
+                    "is_default_cuda": bool(cuda_base["is_default"]),
+                    "tags": build_ghcr_tags(validated_repo, candidate, cuda_base),
+                }
+            )
 
     return {
         "repo": validated_repo,
-        "cuda_tag": cuda_base["tag"],
-        "cuda_digest": cuda_base["digest"],
+        "default_cuda": default_base["cuda_minor"],
+        "cuda_tag": default_base["tag"],
+        "cuda_digest": default_base["digest"],
+        "cuda_bases": cuda_bases,
         "device_plugin_version": read_device_plugin_version(manifest_path),
         "has_builds": len(builds) > 0,
         "builds": builds,
@@ -609,6 +970,7 @@ def resolve_plan(
 
 def _write_github_output(path: str, plan: Mapping[str, Any]) -> None:
     lines = [
+        f"default_cuda={plan['default_cuda']}",
         f"cuda_tag={plan['cuda_tag']}",
         f"cuda_digest={plan['cuda_digest']}",
         f"device_plugin_version={plan['device_plugin_version']}",
@@ -625,37 +987,47 @@ def _write_step_summary(path: str, plan: Mapping[str, Any]) -> None:
     lines = [
         "### k3d-gpu Build Plan",
         "",
-        f"- **CUDA base image**: `nvcr.io/nvidia/cuda:{plan['cuda_tag']}@{plan['cuda_digest']}`",
+        f"- **Default CUDA version**: `{plan['default_cuda']}`",
         f"- **NVIDIA device plugin**: `{plan['device_plugin_version']}`",
         f"- **Builds queued**: `{len(plan['builds'])}`",
         f"- **Alias retags queued**: `{len(plan['retags'])}`",
         f"- **Skipped (already on GHCR)**: `{len(plan['skipped'])}`",
         "",
+        "| CUDA Minor | Suffix | Default | NGC Base Image |",
+        "| --- | --- | --- | --- |",
     ]
+    for base in plan["cuda_bases"]:
+        is_def = "yes" if base.get("is_default") else "no"
+        lines.append(
+            f"| `{base['cuda_minor']}` | `{base['cuda_suffix']}` | {is_def} | "
+            f"`nvcr.io/nvidia/cuda:{base['tag']}@{base['digest']}` |"
+        )
+    lines.append("")
     if plan["builds"]:
         lines.extend(
             [
-                "| K3s Tag | Tags to Push | K3s Digest |",
-                "| --- | --- | --- |",
+                "| Build ID | K3s Tag | CUDA Base | Tags to Push | K3s Digest |",
+                "| --- | --- | --- | --- | --- |",
             ]
         )
         for item in plan["builds"]:
             tags_str = ", ".join(f"`{t}`" for t in item["tags"])
             lines.append(
-                f"| `{item['k3s_tag']}` | {tags_str} | `{item['k3s_digest'][:19]}...` |"
+                f"| `{item['id']}` | `{item['k3s_tag']}` | `{item['cuda_tag']}` | "
+                f"{tags_str} | `{item['k3s_digest'][:19]}...` |"
             )
         lines.append("")
     if plan["retags"]:
         lines.extend(
             [
-                "| K3s Tag | Aliases to Retag | Existing Digest |",
+                "| Build ID | Aliases to Retag | Existing Digest |",
                 "| --- | --- | --- |",
             ]
         )
         for item in plan["retags"]:
             tags_str = ", ".join(f"`{t}`" for t in item["tags"])
             lines.append(
-                f"| `{item['k3s_tag']}` | {tags_str} | `{item['digest'][:19]}...` |"
+                f"| `{item['id']}` | {tags_str} | `{item['digest'][:19]}...` |"
             )
         lines.append("")
     if plan["skipped"]:
@@ -668,7 +1040,7 @@ def _write_step_summary(path: str, plan: Mapping[str, Any]) -> None:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Resolve latest NGC CUDA base and missing K3s GPU builds for GHCR."
+        description="Resolve NGC CUDA bases and missing K3s × CUDA GPU matrix builds for GHCR."
     )
     parser.add_argument(
         "--repo",
@@ -676,10 +1048,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Target GitHub repository in owner/repo format (e.g. hoshiori-dev/k3d-gpu).",
     )
     parser.add_argument(
+        "--config",
+        default=str(DEFAULT_CONFIG_PATH),
+        help="Path to versions.json config file (default: repo root versions.json).",
+    )
+    parser.add_argument(
         "--minor-count",
         type=int,
-        default=3,
-        help="Number of latest active K3s minor channels to track (default: 3).",
+        default=None,
+        help="Number of latest active K3s minor channels to track (overrides versions.json).",
+    )
+    parser.add_argument(
+        "--cuda-versions",
+        default="",
+        help="Optional comma-separated CUDA major.minor list override (e.g. 13.2,13.4,13.5).",
+    )
+    parser.add_argument(
+        "--default-cuda",
+        default="",
+        help="Optional default CUDA major.minor override (must be in the active CUDA list).",
     )
     parser.add_argument(
         "--k3s-tag",
@@ -689,17 +1076,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--cuda-tag",
         default="",
-        help="Optional NGC nvidia/cuda base tag override.",
+        help="Optional exact NGC nvidia/cuda base tag override.",
     )
     parser.add_argument(
         "--force-rebuild",
         action="store_true",
-        help="Rebuild even if the target K3s tag already exists on GHCR.",
+        help="Rebuild even if the target matrix tag already exists on GHCR.",
     )
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="Resolve only latest NGC CUDA base and latest stable K3s (skip GHCR check).",
+        help="Resolve only default NGC CUDA base and latest stable K3s (skip GHCR check).",
     )
     parser.add_argument(
         "--github-output",
@@ -716,14 +1103,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    cuda_versions = parse_cuda_versions_arg(args.cuda_versions) if args.cuda_versions.strip() else None
+    config_path = Path(args.config) if args.config else None
     plan = resolve_plan(
         default_http_request,
         repo=args.repo,
         minor_count=args.minor_count,
+        cuda_versions=cuda_versions,
+        default_cuda=args.default_cuda or None,
         k3s_tag_override=args.k3s_tag or None,
         cuda_tag_override=args.cuda_tag or None,
         force_rebuild=args.force_rebuild,
         smoke=args.smoke,
+        config_path=config_path,
         ghcr_user=os.environ.get("GHCR_USER") or None,
         ghcr_token=os.environ.get("GHCR_TOKEN") or None,
     )

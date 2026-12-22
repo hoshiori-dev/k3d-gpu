@@ -13,7 +13,7 @@ lint:
     shellcheck scripts/*.sh .agents/setup_environment.sh
     hadolint Dockerfile
     actionlint
-    jq empty .devcontainer/devcontainer.json .agents/environment.json
+    jq empty versions.json .devcontainer/devcontainer.json .agents/environment.json
 
 # Scan the working tree for leaked credentials.
 secret-scan:

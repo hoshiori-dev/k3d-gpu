@@ -10,13 +10,23 @@ on:
         required: false
         type: string
         default: ""
+      cuda_versions:
+        description: "Optional comma-separated CUDA minor versions override (defaults to versions.json)"
+        required: false
+        type: string
+        default: ""
+      default_cuda:
+        description: "Optional default CUDA minor version override (defaults to versions.json)"
+        required: false
+        type: string
+        default: ""
       cuda_tag:
-        description: "Optional NGC nvidia/cuda base tag override (e.g. 13.5.1-base-ubuntu26.04)"
+        description: "Optional exact NGC nvidia/cuda base tag override (e.g. 13.5.1-base-ubuntu26.04)"
         required: false
         type: string
         default: ""
       force_rebuild:
-        description: "Rebuild even if the target K3s tag already exists on GHCR"
+        description: "Rebuild even if the target matrix tag already exists on GHCR"
         required: false
         type: boolean
         default: false
@@ -35,6 +45,7 @@ jobs:
       contents: read
       packages: read
     outputs:
+      default_cuda: ${{ steps.resolve.outputs.default_cuda }}
       cuda_tag: ${{ steps.resolve.outputs.cuda_tag }}
       cuda_digest: ${{ steps.resolve.outputs.cuda_digest }}
       device_plugin_version: ${{ steps.resolve.outputs.device_plugin_version }}
@@ -47,13 +58,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve latest NGC CUDA base and missing K3s versions
+      - name: Resolve NGC CUDA bases and missing K3s × CUDA matrix builds
         id: resolve
         env:
           REPO: ${{ github.repository }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_K3S_TAG: ${{ inputs.k3s_tag || '' }}
+          INPUT_CUDA_VERSIONS: ${{ inputs.cuda_versions || '' }}
+          INPUT_DEFAULT_CUDA: ${{ inputs.default_cuda || '' }}
           INPUT_CUDA_TAG: ${{ inputs.cuda_tag || '' }}
           INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild || false }}
         run: |
@@ -66,6 +79,12 @@ jobs:
           if [[ -n "${INPUT_K3S_TAG}" ]]; then
             args+=(--k3s-tag "${INPUT_K3S_TAG}")
           fi
+          if [[ -n "${INPUT_CUDA_VERSIONS}" ]]; then
+            args+=(--cuda-versions "${INPUT_CUDA_VERSIONS}")
+          fi
+          if [[ -n "${INPUT_DEFAULT_CUDA}" ]]; then
+            args+=(--default-cuda "${INPUT_DEFAULT_CUDA}")
+          fi
           if [[ -n "${INPUT_CUDA_TAG}" ]]; then
             args+=(--cuda-tag "${INPUT_CUDA_TAG}")
           fi
@@ -75,27 +94,28 @@ jobs:
           python3 scripts/resolve_versions.py "${args[@]}"
 
   build-and-push:
+    name: Build (${{ matrix.build.id }})
     needs: plan
-    if: (needs.plan.outputs.has_builds == 'true' || needs.plan.outputs.has_retags == 'true') && github.ref == 'refs/heads/main'
+    if: needs.plan.outputs.has_builds == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
-    outputs:
-      subjects: ${{ steps.publish-subjects.outputs.subjects }}
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        if: needs.plan.outputs.has_builds == 'true'
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
-        if: needs.plan.outputs.has_builds == 'true'
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -103,101 +123,124 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push multi-arch GPU K3s images sequentially
+      - name: Build and push multi-arch GPU K3s image
         id: build
         env:
           REPO: ${{ github.repository }}
           REVISION: ${{ github.sha }}
-          CUDA_TAG: ${{ needs.plan.outputs.cuda_tag }}
-          CUDA_DIGEST: ${{ needs.plan.outputs.cuda_digest }}
           DEVICE_PLUGIN_VERSION: ${{ needs.plan.outputs.device_plugin_version }}
-          BUILDS_JSON: ${{ needs.plan.outputs.builds }}
-          RETAGS_JSON: ${{ needs.plan.outputs.retags }}
+          BUILD_ITEM: ${{ toJSON(matrix.build) }}
         run: |
           set -euo pipefail
           repo_lower="${REPO,,}"
-          cuda_image="nvcr.io/nvidia/cuda:${CUDA_TAG}@${CUDA_DIGEST}"
+          build_id="$(jq -r '.id' <<< "${BUILD_ITEM}")"
+          k3s_tag="$(jq -r '.k3s_tag' <<< "${BUILD_ITEM}")"
+          k3s_digest="$(jq -r '.k3s_digest' <<< "${BUILD_ITEM}")"
+          cuda_minor="$(jq -r '.cuda_minor' <<< "${BUILD_ITEM}")"
+          cuda_tag="$(jq -r '.cuda_tag' <<< "${BUILD_ITEM}")"
+          cuda_digest="$(jq -r '.cuda_digest' <<< "${BUILD_ITEM}")"
+
+          if [[ ! "${build_id}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "error: unexpected build id: ${build_id}" >&2
+            exit 1
+          fi
+
+          k3s_image="docker.io/rancher/k3s:${k3s_tag}@${k3s_digest}"
+          cuda_image="nvcr.io/nvidia/cuda:${cuda_tag}@${cuda_digest}"
           created_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          subjects_file="${RUNNER_TEMP}/subjects.txt"
-          : > "${subjects_file}"
+          meta_file="${RUNNER_TEMP}/metadata-${build_id}.json"
+          subject_file="${RUNNER_TEMP}/subject-${build_id}.txt"
 
-          while IFS= read -r build_item; do
-            k3s_tag="$(jq -r '.k3s_tag' <<< "${build_item}")"
-            k3s_digest="$(jq -r '.k3s_digest' <<< "${build_item}")"
-            k3s_image="docker.io/rancher/k3s:${k3s_tag}@${k3s_digest}"
-            meta_file="${RUNNER_TEMP}/metadata-${k3s_tag}.json"
+          tag_args=()
+          while IFS= read -r tag; do
+            tag_args+=(-t "${tag}")
+          done < <(jq -r '.tags[]' <<< "${BUILD_ITEM}")
 
-            tag_args=()
-            while IFS= read -r tag; do
-              tag_args+=(-t "${tag}")
-            done < <(jq -r '.tags[]' <<< "${build_item}")
+          echo "::group::Build ${build_id}"
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg "K3S_IMAGE=${k3s_image}" \
+            --build-arg "CUDA_IMAGE=${cuda_image}" \
+            --cache-from "type=gha,scope=cuda-${cuda_minor}" \
+            --cache-to "type=gha,mode=max,scope=cuda-${cuda_minor}" \
+            --label "org.opencontainers.image.title=k3d-gpu" \
+            --label "org.opencontainers.image.description=K3s container image with NVIDIA Container Toolkit and device plugin built on the latest NGC CUDA base image" \
+            --label "org.opencontainers.image.source=https://github.com/${repo_lower}" \
+            --label "org.opencontainers.image.revision=${REVISION}" \
+            --label "org.opencontainers.image.created=${created_at}" \
+            --label "org.opencontainers.image.version=${k3s_tag}" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --label "org.opencontainers.image.base.name=nvcr.io/nvidia/cuda:${cuda_tag}" \
+            --label "org.opencontainers.image.base.digest=${cuda_digest}" \
+            --label "io.hoshiori.k3d-gpu.k3s-tag=${k3s_tag}" \
+            --label "io.hoshiori.k3d-gpu.k3s-digest=${k3s_digest}" \
+            --label "io.hoshiori.k3d-gpu.cuda-minor=${cuda_minor}" \
+            --label "io.hoshiori.k3d-gpu.cuda-tag=${cuda_tag}" \
+            --label "io.hoshiori.k3d-gpu.cuda-digest=${cuda_digest}" \
+            --label "io.hoshiori.k3d-gpu.device-plugin-version=${DEVICE_PLUGIN_VERSION}" \
+            --metadata-file "${meta_file}" \
+            --push \
+            "${tag_args[@]}" \
+            .
+          echo "::endgroup::"
 
-            echo "::group::Build ${k3s_tag}"
-            docker buildx build \
-              --platform linux/amd64,linux/arm64 \
-              --build-arg "K3S_IMAGE=${k3s_image}" \
-              --build-arg "CUDA_IMAGE=${cuda_image}" \
-              --cache-from type=gha \
-              --cache-to type=gha,mode=max \
-              --label "org.opencontainers.image.title=k3d-gpu" \
-              --label "org.opencontainers.image.description=K3s container image with NVIDIA Container Toolkit and device plugin built on the latest NGC CUDA base image" \
-              --label "org.opencontainers.image.source=https://github.com/${repo_lower}" \
-              --label "org.opencontainers.image.revision=${REVISION}" \
-              --label "org.opencontainers.image.created=${created_at}" \
-              --label "org.opencontainers.image.version=${k3s_tag}" \
-              --label "org.opencontainers.image.licenses=Apache-2.0" \
-              --label "org.opencontainers.image.base.name=nvcr.io/nvidia/cuda:${CUDA_TAG}" \
-              --label "org.opencontainers.image.base.digest=${CUDA_DIGEST}" \
-              --label "io.hoshiori.k3d-gpu.k3s-tag=${k3s_tag}" \
-              --label "io.hoshiori.k3d-gpu.k3s-digest=${k3s_digest}" \
-              --label "io.hoshiori.k3d-gpu.cuda-tag=${CUDA_TAG}" \
-              --label "io.hoshiori.k3d-gpu.cuda-digest=${CUDA_DIGEST}" \
-              --label "io.hoshiori.k3d-gpu.device-plugin-version=${DEVICE_PLUGIN_VERSION}" \
-              --metadata-file "${meta_file}" \
-              --push \
-              "${tag_args[@]}" \
-              .
-            echo "::endgroup::"
+          digest="$(jq -r '."containerimage.digest"' "${meta_file}")"
+          if [[ ! "${digest}" =~ ^sha256:([0-9a-f]{64})$ ]]; then
+            echo "error: unexpected image digest for ${build_id}: ${digest}" >&2
+            exit 1
+          fi
+          hex_digest="${BASH_REMATCH[1]}"
+          printf '%s  ghcr.io/%s\n' "${hex_digest}" "${repo_lower}" > "${subject_file}"
 
-            digest="$(jq -r '."containerimage.digest"' "${meta_file}")"
-            if [[ ! "${digest}" =~ ^sha256:([0-9a-f]{64})$ ]]; then
-              echo "error: unexpected image digest for ${k3s_tag}: ${digest}" >&2
+      - name: Upload published image subject
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: subject-${{ matrix.build.id }}
+          path: ${{ runner.temp }}/subject-${{ matrix.build.id }}.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  retag:
+    needs: plan
+    if: needs.plan.outputs.has_retags == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Reconcile stale moving and default aliases
+        env:
+          RETAGS_JSON: ${{ needs.plan.outputs.retags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r retag_item; do
+            build_id="$(jq -r '.id' <<< "${retag_item}")"
+            source_ref="$(jq -r '.source' <<< "${retag_item}")"
+            if [[ ! "${source_ref}" =~ ^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99}@sha256:[0-9a-f]{64}$ ]]; then
+              echo "error: unexpected retag source ref for ${build_id}: ${source_ref}" >&2
               exit 1
             fi
-            hex_digest="${BASH_REMATCH[1]}"
-            printf '%s  ghcr.io/%s\n' "${hex_digest}" "${repo_lower}" >> "${subjects_file}"
-          done < <(jq -c '.[]' <<< "${BUILDS_JSON}")
-
-          while IFS= read -r retag_item; do
-            source_ref="$(jq -r '.source' <<< "${retag_item}")"
-            k3s_tag="$(jq -r '.k3s_tag' <<< "${retag_item}")"
             tag_args=()
             while IFS= read -r tag; do
               tag_args+=(-t "${tag}")
             done < <(jq -r '.tags[]' <<< "${retag_item}")
 
-            echo "::group::Retag ${k3s_tag}"
+            echo "::group::Retag ${build_id}"
             docker buildx imagetools create "${tag_args[@]}" "${source_ref}"
             echo "::endgroup::"
           done < <(jq -c '.[]' <<< "${RETAGS_JSON}")
 
-      - name: Export published image subjects
-        id: publish-subjects
-        if: always()
-        run: |
-          set -euo pipefail
-          subjects_file="${RUNNER_TEMP}/subjects.txt"
-          {
-            echo "subjects<<END_OF_SUBJECTS"
-            if [[ -s "${subjects_file}" ]]; then
-              cat "${subjects_file}"
-            fi
-            echo "END_OF_SUBJECTS"
-          } >> "${GITHUB_OUTPUT}"
-
   attest:
-    needs: build-and-push
-    if: always() && github.ref == 'refs/heads/main' && needs.build-and-push.outputs.subjects != ''
+    needs: [plan, build-and-push]
+    if: always() && github.ref == 'refs/heads/main' && needs.plan.outputs.has_builds == 'true' && needs.build-and-push.result != 'skipped' && needs.build-and-push.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -205,36 +248,97 @@ jobs:
       attestations: write
       packages: read
     steps:
-      - name: Write attestation subjects
-        env:
-          SUBJECTS: ${{ needs.build-and-push.outputs.subjects }}
-        run: printf '%s\n' "${SUBJECTS}" > subjects.txt
+      - name: Download published image subjects
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: subject-*
+          path: subject-artifacts
+          merge-multiple: true
+
+      - name: Collect and validate attestation subjects
+        id: collect
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(subject-artifacts/*.txt)
+          tmp_subjects="$(mktemp)"
+          for file in "${files[@]}"; do
+            while IFS= read -r line; do
+              [[ -z "${line}" ]] && continue
+              if [[ ! "${line}" =~ ^([0-9a-f]{64})[[:space:]]+(ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99})$ ]]; then
+                echo "error: unexpected subject line in ${file}: ${line}" >&2
+                exit 1
+              fi
+              printf '%s  %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >> "${tmp_subjects}"
+            done < "${file}"
+          done
+          sort -u "${tmp_subjects}" > subjects.txt
+          rm -f "${tmp_subjects}"
+          if [[ -s subjects.txt ]]; then
+            echo "has_subjects=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_subjects=false" >> "${GITHUB_OUTPUT}"
+          fi
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.collect.outputs.has_subjects == 'true'
         with:
           subject-checksums: subjects.txt
 
   sign:
-    needs: build-and-push
-    if: always() && github.ref == 'refs/heads/main' && needs.build-and-push.outputs.subjects != ''
+    needs: [plan, build-and-push]
+    if: always() && github.ref == 'refs/heads/main' && needs.plan.outputs.has_builds == 'true' && needs.build-and-push.result != 'skipped' && needs.build-and-push.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       id-token: write
       packages: write
     steps:
+      - name: Download published image subjects
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: subject-*
+          path: subject-artifacts
+          merge-multiple: true
+
+      - name: Collect and validate signing subjects
+        id: collect
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(subject-artifacts/*.txt)
+          tmp_subjects="$(mktemp)"
+          for file in "${files[@]}"; do
+            while IFS= read -r line; do
+              [[ -z "${line}" ]] && continue
+              if [[ ! "${line}" =~ ^([0-9a-f]{64})[[:space:]]+(ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99})$ ]]; then
+                echo "error: unexpected subject line in ${file}: ${line}" >&2
+                exit 1
+              fi
+              printf '%s  %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >> "${tmp_subjects}"
+            done < "${file}"
+          done
+          sort -u "${tmp_subjects}" > subjects.txt
+          rm -f "${tmp_subjects}"
+          if [[ -s subjects.txt ]]; then
+            echo "has_subjects=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_subjects=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       # Installs SHA-verified cosign v3.1.5 (new Sigstore bundle / OCI referrers format by default).
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.collect.outputs.has_subjects == 'true'
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.collect.outputs.has_subjects == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign published image digests with Cosign
-        env:
-          SUBJECTS: ${{ needs.build-and-push.outputs.subjects }}
+        if: steps.collect.outputs.has_subjects == 'true'
         run: |
           set -euo pipefail
           while IFS= read -r line; do
@@ -246,4 +350,4 @@ jobs:
             hex_digest="${BASH_REMATCH[1]}"
             image_repo="${BASH_REMATCH[2]}"
             cosign sign --yes "${image_repo}@sha256:${hex_digest}"
-          done <<< "${SUBJECTS}"
+          done < subjects.txt

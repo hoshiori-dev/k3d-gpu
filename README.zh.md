@@ -28,10 +28,11 @@
 
 上游 `rancher/k3s` 镜像基于 Alpine/scratch，不支持安装 NVIDIA Container Toolkit。本项目构建适用于 `k3d` GPU 工作负载的多架构（`linux/amd64`、`linux/arm64`）K3s 节点镜像：
 
-1. 每次运行仅查询一次 NVIDIA NGC（`nvcr.io/nvidia/cuda`），只选取**最新的单个多架构** `<cuda>-base-ubuntu<version>` 镜像标签及其不可变的 `sha256` 摘要，不维护 CUDA 版本矩阵。
-2. 查询 `https://update.k3s.io/v1-release/channels`，获取当前 `stable` 渠道版本和最新的活跃次要版本渠道（默认：3 个），自动排除预发布版本（`-alpha`、`-beta`、`-rc`）。
-3. 检查 GHCR（`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>`），**仅对尚未发布的 K3s 版本**加入构建队列。
-4. 按顺序逐个构建队列中的 K3s 镜像（共享 NGC CUDA + NVIDIA Container Toolkit 层的 BuildKit 缓存），通过摘要锁定 `FROM` 参数，推送至 GHCR，生成 SLSA 构建来源证明（attestation），并使用无密钥 Cosign v3（新 Sigstore bundle / OCI referrers 格式）对每个已发布摘要签名。
+1. 从 [`versions.json`](versions.json) 读取受支持的 CUDA 次版本列表与默认值（默认：`13.2`、`13.4`、`13.5`，默认 CUDA 版本为 `13.5`，跟踪 `3` 个活跃 K3s 次要版本渠道）。
+2. 每次运行仅查询一次 NVIDIA NGC（`nvcr.io/nvidia/cuda`），为每个受支持的 CUDA 次版本选取**最新的多架构** `<cuda>-base-ubuntu<version>` 镜像标签及其不可变的 `sha256` 摘要。
+3. 查询 `https://update.k3s.io/v1-release/channels`，获取当前 `stable` 渠道版本和最新的活跃次要版本渠道，自动排除预发布版本（`-alpha`、`-beta`、`-rc`）。
+4. 检查 GHCR（`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>-cu<M><m>`），**仅对尚未发布的 K3s × CUDA 组合**加入构建队列（偏移的滚动别名与默认别名由独立的 `retag` 作业修复）。
+5. 通过 GitHub Actions 矩阵并行构建队列中的 K3s × CUDA 组合（BuildKit 缓存按 `scope=cuda-<M>.<m>` 隔离），通过摘要锁定 `FROM` 参数，推送至 GHCR，上传经校验的摘要清单，生成 SLSA 构建来源证明（attestation），并使用无密钥 Cosign v3（新 Sigstore bundle / OCI referrers 格式）对每个已发布摘要签名。
 
 每个镜像包含：
 
@@ -46,18 +47,22 @@
 
 | 标签 | 说明 |
 | --- | --- |
-| `v<major>.<minor>.<patch>-k3s<n>` | 精确的 K3s 版本（为符合 OCI 标签规范，将 `+` 替换为 `-`）。除非开启 `force_rebuild`，已存在时将自动跳过。 |
-| `v<major>.<minor>` | 滚动别名，指向该活跃 K3s 次要版本渠道最新发布的补丁版本。 |
-| `stable` | 滚动别名，指向当前 K3s `stable` 渠道版本。 |
+| `v<major>.<minor>.<patch>-k3s<n>-cu<M><m>` | 精确的 K3s × CUDA 矩阵主标签（如 `v1.36.8-k3s1-cu132`，将 `+` 替换为 `-`）。除非开启 `force_rebuild`，已存在时将自动跳过。 |
+| `v<major>.<minor>-cu<M><m>` | 滚动别名，指向该活跃 K3s 次要版本渠道在 CUDA `<M>.<m>` 下的最新补丁版本（如 `v1.36-cu132`）。 |
+| `stable-cu<M><m>` / `latest-cu<M><m>` | 滚动别名，指向当前 K3s `stable` 渠道版本在 CUDA `<M>.<m>` 下的镜像。 |
+| `v<major>.<minor>.<patch>-k3s<n>` | 无后缀 K3s 精确版本别名，指向默认 CUDA 版本（如 `13.5`）的构建。 |
+| `v<major>.<minor>` | 滚动别名，指向该活跃 K3s 次要版本渠道在默认 CUDA 版本下的最新补丁版本。 |
+| `stable` | 滚动别名，指向当前 K3s `stable` 渠道版本在默认 CUDA 版本下的构建。 |
 | `latest` | 与 `stable` 保持一致的滚动别名。 |
 
 > [!NOTE]
-> CUDA 基础镜像版本在构建时自动解析为最新的多架构 NGC 镜像，并记录在镜像标签（labels）中，不作为标签矩阵维护。
+> 受支持的 CUDA 次版本列表（`13.2`、`13.4`、`13.5`）、默认 CUDA 版本（`13.5`）及跟踪的 K3s 次要版本数量（`3`）统一维护在 [`versions.json`](versions.json) 中。每个 CUDA 次版本在构建时解析为最新的多架构 NGC 小版本镜像；已存在的矩阵主标签会自动跳过，除非开启 `force_rebuild`。
 
 每个镜像都会附加标准 OCI 标签与自定义元数据标签：
 
 - `org.opencontainers.image.base.name` / `org.opencontainers.image.base.digest` — 精确的 NGC CUDA 基础镜像标签与摘要
 - `io.hoshiori.k3d-gpu.k3s-tag` / `io.hoshiori.k3d-gpu.k3s-digest` — 精确的 K3s OCI 标签与索引摘要
+- `io.hoshiori.k3d-gpu.cuda-minor` — 配置的 CUDA 次版本（如 `13.5`）
 - `io.hoshiori.k3d-gpu.cuda-tag` / `io.hoshiori.k3d-gpu.cuda-digest` — 精确的 NGC CUDA 基础镜像标签与索引摘要
 - `io.hoshiori.k3d-gpu.device-plugin-version` — 预置的 NVIDIA device plugin 版本
 
@@ -114,6 +119,9 @@ bash scripts/build.sh
 也可以显式覆盖版本或推送多架构镜像：
 
 ```bash
+# 指定 CUDA 次版本（自动解析该次版本最新的多架构 NGC 基础镜像）
+CUDA_VERSION=13.2 bash scripts/build.sh
+
 # 覆盖指定标签
 K3S_TAG=v1.37.4-k3s1 CUDA_TAG=13.5.1-base-ubuntu26.04 bash scripts/build.sh
 
@@ -129,25 +137,28 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
 
 ## 自动化与手动运行
 
-[`Build and Push`](.github/workflows/build-and-push.yml) 工作流支持：
+[`Build and Push`](.github/workflows/build-and-push.yml) 工作流从 [`versions.json`](versions.json) 读取默认配置，支持：
 
-- **定时运行**：每天 `03:18 UTC`（`schedule: cron: "18 3 * * *"`）自动检查最新的 NGC CUDA 基础镜像，并为尚未发布的 K3s 版本构建推送镜像。
+- **定时运行**：每天 `03:18 UTC`（`schedule: cron: "18 3 * * *"`）自动为每个受支持的 CUDA 次版本解析最新多架构 NGC 基础镜像，并为尚未发布的 K3s × CUDA 矩阵组合构建推送镜像。
 - **手动触发**：通过 `workflow_dispatch` 触发，支持以下可选参数：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `k3s_tag` | `""` | 可选的 K3s 版本覆盖（如 `v1.37.4+k3s1` 或 `v1.37.4-k3s1`）。 |
-| `cuda_tag` | `""` | 可选的 NGC `nvidia/cuda` 基础镜像标签覆盖（如 `13.5.1-base-ubuntu26.04`）。 |
-| `force_rebuild` | `false` | 即使目标 K3s 标签已存在于 GHCR，也强制重新构建。 |
+| `cuda_versions` | `""` | 可选的逗号分隔 CUDA 次版本列表覆盖（默认读取 `versions.json`）。 |
+| `default_cuda` | `""` | 可选的默认 CUDA 次版本覆盖（默认读取 `versions.json`）。 |
+| `cuda_tag` | `""` | 可选的精确 NGC `nvidia/cuda` 基础镜像标签覆盖（如 `13.5.1-base-ubuntu26.04`）。 |
+| `force_rebuild` | `false` | 即使目标矩阵标签已存在于 GHCR，也强制重新构建。 |
 
 ## 安全与供应链
 
 - **最小权限 GitHub Actions**：所有工作流顶层均设置 `permissions: {}`，仅按作业授予所需最小权限。
 - **作业权限隔离**：
   - `plan` 仅拥有 `contents: read` 与 `packages: read`。
-  - `build-and-push` 仅拥有 `contents: read` 与 `packages: write`。
-  - `attest` 拥有 `id-token: write`、`attestations: write` 与 `packages: read`，且**不检出仓库代码**，防止任何代码在签名凭据上下文中执行。
-  - `sign` 仅拥有 `id-token: write` 与 `packages: write`，且**不检出仓库代码**，使用无密钥 Cosign v3（通过 OCI referrers 存储的新 Sigstore bundle 格式）对每个新发布的镜像摘要进行签名。
+  - `build-and-push` 以并行矩阵运行，仅拥有 `contents: read` 与 `packages: write`，为每个已发布镜像上传经校验的摘要清单产物（artifact）。
+  - `retag` 仅拥有 `packages: write`，且**不检出仓库代码**，将偏移的滚动别名和默认别名重新指向已有摘要。
+  - `attest` 拥有 `id-token: write`、`attestations: write` 与 `packages: read`，且**不检出仓库代码**，仅消费从矩阵摘要产物下载并经过校验的 64 位十六进制摘要。
+  - `sign` 仅拥有 `id-token: write` 与 `packages: write`，且**不检出仓库代码**，使用无密钥 Cosign v3（通过 OCI referrers 存储的新 Sigstore bundle 格式）对每个经校验的镜像摘要进行签名。
 - **SHA 锁定 Action**：所有第三方 GitHub Action 均锁定到不可变的 40 位 commit SHA。
 - **防命令注入**：绝不在 `run:` 块中直接插值 `${{ ... }}`，全部通过 `env:` 传递，并由 `scripts/resolve_versions.py` 校验输入格式。
 - **镜像摘要锁定与 APT 公钥校验**：`nvcr.io/nvidia/cuda`、`docker.io/rancher/k3s` 以及内置的 `nvcr.io/nvidia/k8s-device-plugin` DaemonSet 镜像均通过 `sha256` 摘要锁定，并在构建期校验 NVIDIA APT 仓库 GPG 主密钥指纹后再写入 keyring。

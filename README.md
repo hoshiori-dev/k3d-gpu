@@ -27,14 +27,18 @@
 Upstream `rancher/k3s` images are based on Alpine/scratch, where the NVIDIA Container Toolkit is not supported. This
 repository builds multi-architecture (`linux/amd64`, `linux/arm64`) K3s node images ready for GPU workloads in `k3d`:
 
-1. Queries NVIDIA NGC (`nvcr.io/nvidia/cuda`) once per run and selects **only the single newest multi-arch**
-   `<cuda>-base-ubuntu<version>` image tag and its immutable `sha256` digest — no CUDA version matrix is maintained.
-2. Queries `https://update.k3s.io/v1-release/channels` for the latest `stable` release and the newest active minor
-   channels (default: 3), excluding pre-releases (`-alpha`, `-beta`, `-rc`).
-3. Checks GHCR (`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>`) and queues builds **only for K3s versions not yet published**.
-4. Builds each queued K3s image sequentially (sharing the BuildKit cache for the NGC CUDA + NVIDIA Container Toolkit
-   layer) with digest-pinned `FROM` arguments, pushes to GHCR, records SLSA build provenance attestations, and signs
-   each published digest with keyless Cosign v3 (new Sigstore bundle / OCI referrers format).
+1. Reads supported CUDA minor versions and defaults from [`versions.json`](versions.json) (default: `13.2`, `13.4`,
+   `13.5` with `13.5` as the default CUDA version and `3` active K3s minor channels).
+2. Queries NVIDIA NGC (`nvcr.io/nvidia/cuda`) once per run and resolves the newest multi-arch
+   `<cuda>-base-ubuntu<version>` image tag and immutable `sha256` digest for each configured CUDA minor version.
+3. Queries `https://update.k3s.io/v1-release/channels` for the latest `stable` release and the newest active minor
+   channels, excluding pre-releases (`-alpha`, `-beta`, `-rc`).
+4. Checks GHCR (`ghcr.io/hoshiori-dev/k3d-gpu:<k3s-tag>-cu<M><m>`) and queues builds **only for K3s × CUDA pairs not
+   yet published** (while reconciling any stale moving or default aliases via a separate `retag` job).
+5. Builds queued K3s × CUDA pairs in parallel as a GitHub Actions matrix (with per-CUDA BuildKit cache scopes
+   `scope=cuda-<M>.<m>`) using digest-pinned `FROM` arguments, pushes to GHCR, uploads validated digest subjects,
+   records SLSA build provenance attestations, and signs each published digest with keyless Cosign v3 (new Sigstore
+   bundle / OCI referrers format).
 
 Each image contains:
 
@@ -54,19 +58,24 @@ All images are published to `ghcr.io/hoshiori-dev/k3d-gpu`:
 
 | Tag | Meaning |
 | --- | --- |
-| `v<major>.<minor>.<patch>-k3s<n>` | Exact K3s release (`+` replaced with `-` to satisfy OCI tag syntax). Never skipped once checked unless `force_rebuild` is set. |
-| `v<major>.<minor>` | Moving alias pointing to the latest published patch release of that active K3s minor channel. |
-| `stable` | Moving alias pointing to the current K3s `stable` channel release. |
+| `v<major>.<minor>.<patch>-k3s<n>-cu<M><m>` | Exact K3s × CUDA matrix primary tag (e.g. `v1.36.8-k3s1-cu132`, `+` replaced with `-`). Used as the GHCR skip-if-exists check unless `force_rebuild` is set. |
+| `v<major>.<minor>-cu<M><m>` | Moving alias pointing to the latest published patch release of that active K3s minor channel for CUDA `<M>.<m>` (e.g. `v1.36-cu132`). |
+| `stable-cu<M><m>` / `latest-cu<M><m>` | Moving aliases pointing to the current K3s `stable` channel release for CUDA `<M>.<m>`. |
+| `v<major>.<minor>.<patch>-k3s<n>` | Unqualified K3s exact release alias pointing to the default CUDA build (e.g. `13.5`). |
+| `v<major>.<minor>` | Moving alias pointing to the latest published patch release of that active K3s minor channel with the default CUDA version. |
+| `stable` | Moving alias pointing to the current K3s `stable` channel release with the default CUDA version. |
 | `latest` | Moving alias matching `stable`. |
 
 > [!NOTE]
-> The CUDA base version is resolved to the latest multi-arch NGC image at build time and recorded in image labels
-> rather than encoded as a tag matrix.
+> Supported CUDA minor versions (`13.2`, `13.4`, `13.5`), the default CUDA version (`13.5`), and the K3s minor channel
+> count (`3`) are maintained in [`versions.json`](versions.json). Each CUDA minor resolves to its newest multi-arch
+> NGC patch image at build time; existing matrix tags are skipped unless `force_rebuild` is set.
 
 Standard OCI labels and custom metadata labels are attached to every image:
 
 - `org.opencontainers.image.base.name` / `org.opencontainers.image.base.digest` — exact NGC CUDA base tag and digest
 - `io.hoshiori.k3d-gpu.k3s-tag` / `io.hoshiori.k3d-gpu.k3s-digest` — exact K3s OCI tag and index digest
+- `io.hoshiori.k3d-gpu.cuda-minor` — configured CUDA minor version (e.g. `13.5`)
 - `io.hoshiori.k3d-gpu.cuda-tag` / `io.hoshiori.k3d-gpu.cuda-digest` — exact NGC CUDA base tag and index digest
 - `io.hoshiori.k3d-gpu.device-plugin-version` — bundled NVIDIA device plugin version
 
@@ -127,6 +136,9 @@ bash scripts/build.sh
 Override versions or push multi-arch images explicitly:
 
 ```bash
+# Override a CUDA minor version (resolves its newest multi-arch NGC base tag)
+CUDA_VERSION=13.2 bash scripts/build.sh
+
 # Override specific tags
 K3S_TAG=v1.37.4-k3s1 CUDA_TAG=13.5.1-base-ubuntu26.04 bash scripts/build.sh
 
@@ -142,17 +154,19 @@ bash scripts/smoke-test.sh ghcr.io/hoshiori-dev/k3d-gpu:v1.37.4-k3s1 v1.37.4-k3s
 
 ## Automation & Manual Runs
 
-The [`Build and Push`](.github/workflows/build-and-push.yml) workflow runs:
+The [`Build and Push`](.github/workflows/build-and-push.yml) workflow reads defaults from [`versions.json`](versions.json) and runs:
 
-- **Daily** at `03:18 UTC` (`schedule: cron: "18 3 * * *"`), checking for the latest NGC CUDA base image and building
-  any missing K3s releases.
+- **Daily** at `03:18 UTC` (`schedule: cron: "18 3 * * *"`), resolving the newest multi-arch NGC base image for each
+  configured CUDA minor version and building any missing K3s × CUDA matrix pairs.
 - **Manually** via `workflow_dispatch` with optional inputs:
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `k3s_tag` | `""` | Optional K3s release tag override (e.g. `v1.37.4+k3s1` or `v1.37.4-k3s1`). |
-| `cuda_tag` | `""` | Optional NGC `nvidia/cuda` base tag override (e.g. `13.5.1-base-ubuntu26.04`). |
-| `force_rebuild` | `false` | Rebuild even if the target K3s tag already exists on GHCR. |
+| `cuda_versions` | `""` | Optional comma-separated CUDA minor versions override (defaults to `versions.json`). |
+| `default_cuda` | `""` | Optional default CUDA minor version override (defaults to `versions.json`). |
+| `cuda_tag` | `""` | Optional exact NGC `nvidia/cuda` base tag override (e.g. `13.5.1-base-ubuntu26.04`). |
+| `force_rebuild` | `false` | Rebuild even if the target matrix tag already exists on GHCR. |
 
 ## Security & Supply Chain
 
@@ -160,10 +174,13 @@ The [`Build and Push`](.github/workflows/build-and-push.yml) workflow runs:
   required permissions per job.
 - **Isolated job boundaries**:
   - `plan` has `contents: read` and `packages: read`.
-  - `build-and-push` has `contents: read` and `packages: write`.
-  - `attest` has `id-token: write`, `attestations: write`, and `packages: read`, with **no repository checkout** so
-    untrusted code cannot run alongside signing credentials.
-  - `sign` has `id-token: write` and `packages: write`, with **no repository checkout**, and signs each newly published
+  - `build-and-push` runs as a parallel matrix with `contents: read` and `packages: write`, uploading one validated
+    digest subject artifact per published image.
+  - `retag` has `packages: write`, with **no repository checkout**, and reconciles stale moving/default aliases to
+    existing digests.
+  - `attest` has `id-token: write`, `attestations: write`, and `packages: read`, with **no repository checkout**, and
+    consumes only validated 64-character hex digests downloaded from the matrix subject artifacts.
+  - `sign` has `id-token: write` and `packages: write`, with **no repository checkout**, and signs each validated
     image digest using keyless Cosign v3 (Sigstore bundle stored via OCI referrers).
 - **SHA-pinned actions**: every third-party GitHub Action is pinned to an immutable 40-character commit SHA.
 - **No script injection**: workflow expressions (`${{ ... }}`) are never interpolated directly inside `run:` blocks;
